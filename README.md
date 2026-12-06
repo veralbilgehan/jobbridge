@@ -41,6 +41,19 @@ Birden fazla kişinin aynı veriyle çalışması için ortak bir arka uç (veri
 
 Giriş ekranı yalnız bir görünüm ayrımıdır; veriler şifreyle korunmaz. Gerçek kişisel veri (pasaport, kimlik, adres) girmeyin.
 
-## Sunucuya kurulum (nginx)
+## Sunucuya kurulum (Docker, sudo gerekmez)
+
+`bigsafer-server` üzerinde böyle çalışıyor: dosyalar `~/jobbridge/` altında, uygulama 8095 numaralı kapıda.
+
+```bash
+mkdir -p ~/jobbridge/site
+cp index.html ~/jobbridge/site/
+cp deploy/default.conf ~/jobbridge/default.conf
+docker run -d --name jobbridge --restart unless-stopped -p 8095:80   -v "$HOME/jobbridge/site:/usr/share/nginx/html:ro"   -v "$HOME/jobbridge/default.conf:/etc/nginx/conf.d/default.conf:ro"   nginx:1.27-alpine
+```
+
+Güncellemek için yalnız `~/jobbridge/site/index.html` dosyasını değiştirin; kapsayıcıyı yeniden başlatmak gerekmez.
+
+## Sunucuya kurulum (nginx, sudo ile)
 
 `deploy/` klasörüne bakın: `nginx-jobbridge.conf` mevcut bir `server { }` bloğuna eklenecek konumu, `deploy.sh` dosyayı sunucuya kopyalama adımlarını içerir.

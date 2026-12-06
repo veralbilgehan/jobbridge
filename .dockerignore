@@ -1,0 +1,6 @@
+.git
+deploy
+veri
+*.md
+*.log
+.env

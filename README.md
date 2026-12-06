@@ -51,13 +51,26 @@ JB_VERI=./veri JB_PORT=8096 python sunucu/server.py
 
 ### Docker ile kurulum (sudo gerekmez)
 
-`bigsafer-server` üzerinde böyle çalışıyor: uygulama `~/jobbridge/app`, kayıtlar `~/jobbridge/veri`, kapı 8095.
+Depo kökündeki `Dockerfile` sayfayı ve sunucuyu tek görüntüde toplar; ek paket kurmaz. Görüntü ilk açılışta boş başlar (`JB_TOHUM=bos`) ve yalnız bir Türkiye hesabı açar; şifresi `docker logs jobbridge` ile görülür.
+
+Elle:
+
+```bash
+docker build -t jobbridge .
+docker run -d --name jobbridge --restart unless-stopped -p 8095:8080 -v "$HOME/jobbridge/veri:/veri" jobbridge
+```
+
+`/veri` klasörü kapsayıcı kullanıcısına (uid 1000) yazılabilir olmalı.
+
+Uzaktaki bir makineye tek komutla:
 
 ```bash
 ./deploy/deploy.sh kullanici@sunucu 8095
 ```
 
-Betik dosyaları kopyalar ve `python:3.12-slim` kapsayıcısını yeniden başlatır; kayıtlar korunur.
+Betik son commit'ten `dist/jobbridge-<sürüm>.tar.gz` paketini çıkarır, sunucuya `~/jobbridge/paketler/` altına kopyalar, `jobbridge:<sürüm>` görüntüsünü kurar ve kapsayıcıyı yeniler; kayıtlar korunur. Önceki sürüme dönmek için o sürümün görüntüsüyle kapsayıcıyı yeniden çalıştırmak yeter.
+
+`bigsafer-server` üzerinde böyle çalışıyor: kayıtlar `~/jobbridge/veri`, kapı 8095.
 
 ### Yedek
 

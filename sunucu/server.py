@@ -90,7 +90,7 @@ def kaydet():
 
 def tohumla():
     yol = os.path.join(KOK, 'ornek.json')
-    if os.path.exists(yol):
+    if os.environ.get('JB_TOHUM', 'ornek') != 'bos' and os.path.exists(yol):
         with open(yol, encoding='utf-8') as f:
             d = json.load(f)
         for k in KOLEKSIYON:
@@ -104,7 +104,7 @@ def tohumla():
         sifre = secrets.token_urlsafe(9)
         ozet = hashlib.sha256(f'ctd:turkiye:{sifre}'.encode()).hexdigest()
         S['kullanicilar']['k-turkiye'] = {'id': 'k-turkiye', 'ulke': 'tr', 'kullanici': 'turkiye', 'ad': 'Türkiye ofisi', 'ana': True, 'sifreHash': hashle(ozet)}
-        print(f'Boş kayıtla başlatıldı. İlk hesap: Türkiye / turkiye / {sifre}', flush=True)
+        print(f'Boş kayıtla başlatıldı. İlk hesap: ülke Türkiye, kullanıcı adı turkiye, şifre {sifre} (girişten sonra hemen değiştirin)', flush=True)
 
 
 def yukle():

@@ -40,7 +40,7 @@ Yalnız Python standart kütüphanesiyle yazılmış küçük bir arka uç (Pyth
 - **Yazma kuralları:** ülkeler yalnız kendi kayıtlarını değiştirebilir; talepleri, talep sahiplerini ve ülkeleri yalnız Türkiye yönetir; mesajlar değiştirilemez, gönderen sunucuda yazılır.
 - **Dosyalar:** PDF, JPEG, PNG, WebP; en çok 20 MB; türü dosyanın içeriğinden denetlenir. Dosyayı yalnız giriş yapmış ve o kaydı görebilen kişi açar.
 - **Canlı güncelleme:** Server-Sent Events (`/api/akis`).
-- Kayıtlar `JB_VERI` klasöründe: `veri.json` (tüm kayıtlar) ve `dosyalar/`. İlk açılışta `sunucu/ornek.json` örnek verileriyle başlar.
+- Kayıtlar `JB_VERI` klasöründe: `veri.json` (tüm kayıtlar) ve `dosyalar/`. İlk açılışta `sunucu/ornek.json` örnek verileriyle başlar. `JB_TOHUM=bos` verilirse boş başlar ve yalnız bir Türkiye hesabı (`turkiye`) açar; bu hesabın rastgele şifresi bir kez sunucu günlüğüne yazılır (`docker logs jobbridge`).
 
 Yerelde:
 

@@ -416,8 +416,21 @@ class Isleyici(BaseHTTPRequestHandler):
             raise ValueError('buyuk')
         return self.rfile.read(n) if n else b''
 
+    def vekil(self):
+        # Yalnız aynı makinedeki ters vekilden (cloudflared, nginx) gelen istekte vekil başlıklarına güvenilir.
+        a = self.client_address[0]
+        return a.startswith('127.') or a == '::1' or a.startswith('172.') or a.startswith('192.168.')
+
     def ip(self):
+        if self.vekil():
+            g = (self.headers.get('CF-Connecting-IP') or self.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
+            if g:
+                return g
         return self.client_address[0]
+
+    def cerez(self, deger, sure):
+        guvenli = '; Secure' if self.vekil() and self.headers.get('X-Forwarded-Proto', '').lower() == 'https' else ''
+        return f'{COOKIE}={deger}; Path=/; Max-Age={sure}; HttpOnly; SameSite=Strict{guvenli}'
 
     # ----- GET -----
     def do_GET(self):
@@ -527,7 +540,7 @@ class Isleyici(BaseHTTPRequestHandler):
             j = self.jeton()
             with kilit:
                 OTURUMLAR.pop(j, None)
-            return self.gonder(200, {'tamam': True}, ek={'Set-Cookie': f'{COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict'})
+            return self.gonder(200, {'tamam': True}, ek={'Set-Cookie': self.cerez('', 0)})
         with kilit:
             ben = self.ben()
             if yol == '/api/yaz':
@@ -562,7 +575,7 @@ class Isleyici(BaseHTTPRequestHandler):
         with kilit:
             OTURUMLAR[j] = {'kid': k['id'], 'bitis': now + OTURUM_SURE}
         self.gonder(200, {'ulke': k['ulke'], 'kullanici': k['kullanici'], 'ad': k.get('ad', ''), 'rol': k.get('rol')},
-                    ek={'Set-Cookie': f'{COOKIE}={j}; Path=/; Max-Age={OTURUM_SURE}; HttpOnly; SameSite=Strict'})
+                    ek={'Set-Cookie': self.cerez(j, OTURUM_SURE)})
 
     def dosya_yukle(self):
         with kilit:

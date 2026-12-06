@@ -19,41 +19,55 @@ Uygulamanın tamamı `index.html` içindedir: HTML, CSS, JavaScript ve örnek ve
 ## Örnek hesaplar
 
 `turkiye`, `endonezya`, `filipinler`, `kirgizistan`, `ozbekistan`, `turkmenistan` — hepsinin şifresi `Demo2026!`.
-Örnek veriler uydurmadır; fotoğraflar temsilidir.
+Örnek veriler uydurmadır; fotoğraflar temsilidir. **Bu şifreler herkesçe bilinir: sunucuyu kurar kurmaz her hesabın şifresini değiştirin.**
 
-## Çalıştırma
+## Üç çalışma biçimi
 
-Herhangi bir statik dosya sunucusu yeter:
+| Nerede | Kayıt | Giriş |
+|---|---|---|
+| claude.ai yayını | claude.ai'nin ortak veritabanı ve dosya deposu | görünüm ayrımı |
+| `sunucu/server.py` ile (önerilen) | sunucudaki `veri/` klasörü, tüm kullanıcılar canlı ortak | **sunucuda doğrulanır** |
+| yalnız `index.html` (statik) | o tarayıcının `localStorage`'ı; dosyalar yenilenince açılamaz | görünüm ayrımı |
+
+CV'yi yapay zekâyla okuma yalnız claude.ai'de çalışır.
+
+## Sunucu (`sunucu/`)
+
+Yalnız Python standart kütüphanesiyle yazılmış küçük bir arka uç (Python 3.10+):
+
+- **Giriş:** şifre tarayıcıda özetlenir, sunucuda `scrypt` ile saklanır ve doğrulanır. Oturum `HttpOnly` çerezde, 12 saat. Bir IP'den 15 dakikada 10 hatalı denemeden sonra giriş durur.
+- **Kim neyi görür sunucuda süzülür:** Türkiye her şeyi görür; bir ülke yalnız kendi adaylarını, kullanıcılarını, kendi adaylarının geçtiği talepleri ve süreçleri, kendi sohbetlerini görür; CV hesabı yalnız kendi CV'sini görür. Şifre alanları hiçbir zaman tarayıcıya gönderilmez.
+- **Yazma kuralları:** ülkeler yalnız kendi kayıtlarını değiştirebilir; talepleri, talep sahiplerini ve ülkeleri yalnız Türkiye yönetir; mesajlar değiştirilemez, gönderen sunucuda yazılır.
+- **Dosyalar:** PDF, JPEG, PNG, WebP; en çok 20 MB; türü dosyanın içeriğinden denetlenir. Dosyayı yalnız giriş yapmış ve o kaydı görebilen kişi açar.
+- **Canlı güncelleme:** Server-Sent Events (`/api/akis`).
+- Kayıtlar `JB_VERI` klasöründe: `veri.json` (tüm kayıtlar) ve `dosyalar/`. İlk açılışta `sunucu/ornek.json` örnek verileriyle başlar.
+
+Yerelde:
 
 ```bash
-python -m http.server 8765
-# http://localhost:8765
+JB_VERI=./veri JB_PORT=8096 python sunucu/server.py
+# http://localhost:8096
 ```
 
-## Kayıt nereye gider
+### Docker ile kurulum (sudo gerekmez)
 
-- **claude.ai'de yayınlandığında:** ortak veritabanı ve dosya deposu kullanılır; tüm kullanıcılar aynı kayıtları canlı görür.
-- **Kendi sunucunuzda (bu paket):** kayıtlar yalnızca o tarayıcının `localStorage`'ında tutulur. Her tarayıcı kendi kopyasını görür; mesajlar ve kayıtlar başka cihazlara gitmez, yüklenen dosyalar sayfa yenilenince açılamaz. CV'yi yapay zekâyla okuma özelliği de yalnız claude.ai'de çalışır.
-
-Birden fazla kişinin aynı veriyle çalışması için ortak bir arka uç (veritabanı + dosya deposu + gerçek oturum yönetimi) gerekir.
-
-## Güvenlik
-
-Giriş ekranı yalnız bir görünüm ayrımıdır; veriler şifreyle korunmaz. Gerçek kişisel veri (pasaport, kimlik, adres) girmeyin.
-
-## Sunucuya kurulum (Docker, sudo gerekmez)
-
-`bigsafer-server` üzerinde böyle çalışıyor: dosyalar `~/jobbridge/` altında, uygulama 8095 numaralı kapıda.
+`bigsafer-server` üzerinde böyle çalışıyor: uygulama `~/jobbridge/app`, kayıtlar `~/jobbridge/veri`, kapı 8095.
 
 ```bash
-mkdir -p ~/jobbridge/site
-cp index.html ~/jobbridge/site/
-cp deploy/default.conf ~/jobbridge/default.conf
-docker run -d --name jobbridge --restart unless-stopped -p 8095:80   -v "$HOME/jobbridge/site:/usr/share/nginx/html:ro"   -v "$HOME/jobbridge/default.conf:/etc/nginx/conf.d/default.conf:ro"   nginx:1.27-alpine
+./deploy/deploy.sh kullanici@sunucu 8095
 ```
 
-Güncellemek için yalnız `~/jobbridge/site/index.html` dosyasını değiştirin; kapsayıcıyı yeniden başlatmak gerekmez.
+Betik dosyaları kopyalar ve `python:3.12-slim` kapsayıcısını yeniden başlatır; kayıtlar korunur.
 
-## Sunucuya kurulum (nginx, sudo ile)
+### Yedek
 
-`deploy/` klasörüne bakın: `nginx-jobbridge.conf` mevcut bir `server { }` bloğuna eklenecek konumu, `deploy.sh` dosyayı sunucuya kopyalama adımlarını içerir.
+Tüm veri `~/jobbridge/veri` klasöründedir. Düzenli yedek alın, örneğin:
+
+```bash
+tar czf jobbridge-yedek-$(date +%F).tgz -C ~/jobbridge veri
+```
+
+### Güvenlik notları
+
+- Sunucu HTTP konuşur. Yalnız yerel ağda ya da Tailscale gibi özel bir ağda kullanın. İnternete açmadan önce HTTPS'li bir ters vekil koyun (`deploy/nginx-jobbridge.conf`).
+- Gerçek kişisel veri (pasaport, kimlik numarası, adres) girmeden önce HTTPS, yedek ve şifre değişikliklerini tamamlayın.

@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
-# index.html dosyasını sunucuya kopyalar ve /var/www/jobbridge altına yerleştirir.
-# Kullanım: ./deploy/deploy.sh kullanici@sunucu
+# Uygulamayı ve sunucuyu bir Docker makinesine kopyalar ve jobbridge kapsayıcısını yeniden başlatır.
+# Kayıtlar (~/jobbridge/veri) korunur. sudo gerekmez; kullanıcı docker grubunda olmalı.
+# Kullanım: ./deploy/deploy.sh kullanici@sunucu [kapı]
 set -euo pipefail
-HEDEF="${1:?Kullanım: $0 kullanici@sunucu}"
+HEDEF="${1:?Kullanım: $0 kullanici@sunucu [kapı]}"
+KAPI="${2:-8095}"
 cd "$(dirname "$0")/.."
-scp index.html "$HEDEF:/tmp/jobbridge-index.html"
-ssh "$HEDEF" 'sudo install -d -m 755 /var/www/jobbridge && sudo install -m 644 /tmp/jobbridge-index.html /var/www/jobbridge/index.html && rm /tmp/jobbridge-index.html'
-echo "Yüklendi. nginx'te /jobbridge/ konumu yoksa deploy/nginx-jobbridge.conf içeriğini ekleyip 'sudo nginx -t && sudo systemctl reload nginx' çalıştırın."
+ssh "$HEDEF" 'mkdir -p ~/jobbridge/app/sunucu ~/jobbridge/veri'
+scp index.html README.md "$HEDEF:jobbridge/app/"
+scp sunucu/server.py sunucu/jb-sunucu.js sunucu/ornek.json "$HEDEF:jobbridge/app/sunucu/"
+ssh "$HEDEF" "docker rm -f jobbridge >/dev/null 2>&1 || true
+docker run -d --name jobbridge --restart unless-stopped --user \$(id -u):\$(id -g) -p $KAPI:8080 \
+  -v \$HOME/jobbridge/app:/app:ro -v \$HOME/jobbridge/veri:/veri -e JB_VERI=/veri -e PYTHONUNBUFFERED=1 \
+  python:3.12-slim python /app/sunucu/server.py
+sleep 2; docker logs --tail 5 jobbridge"
+echo "Kuruldu: http://<sunucu>:$KAPI/"

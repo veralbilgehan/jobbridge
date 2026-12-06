@@ -642,7 +642,7 @@ async function sil(col,id){
   if(db){await db.collection(col).doc(id).delete();return}
   S[col]=S[col].filter(x=>x.id!==id);localKaydet();ciz();
 }
-function hataGoster(e){const c=e&&e.code;tost(c==='quota_exceeded'?'Kayıt alanı dolu: eski kayıtları silin.':c==='invalid_argument'?'Bu sayfada kayıt yetkiniz yok ya da kayıt çok büyük.':'Kaydedilemedi, tekrar deneyin.')}
+function hataGoster(e){const c=e&&e.code;tost(c==='yetki'?'Bu işlem için yetkiniz yok.':c==='giris'?'Oturumunuz kapanmış; yeniden giriş yapın.':c==='ayni'?'Bu kullanıcı adı bu ülkede alınmış; başka bir ad seçin.':c==='gecersiz'?'Kayıt sunucuda kabul edilmedi; alanları denetleyin.':c==='quota_exceeded'?'Kayıt alanı dolu: eski kayıtları silin.':c==='invalid_argument'?'Bu sayfada kayıt yetkiniz yok ya da kayıt çok büyük.':'Kaydedilemedi, tekrar deneyin.')}
 const durum=t=>{$('#durum').textContent=t};
 
 /* ---------- Hesaplar ---------- */
@@ -788,7 +788,7 @@ function oturumCiz(){const el=$('#oturum');if(!el)return;const o=ui.oturum;
   el.innerHTML=o?`<span>${esc(o.ulke==='tr'?'Türkiye':ulkeAd(o.ulke))} · <b>${esc(o.kullanici)}</b></span><button class="btn kucuk" type="button" id="sifreDegis">Şifremi değiştir</button><button class="btn kucuk" type="button" id="cikis">Çıkış</button>`:''}
 function girisCiz(){
   const U=[{id:'tr',ad:'Türkiye',kod:'TR'},...[...S.ulkeler].sort((a,b)=>a.ad.localeCompare(b.ad,'tr'))];
-  const not='<p class="durum">Demo girişi: Türkiye tüm ülkeleri ayrıntısıyla görür; her ülke yalnız kendisini görür, ne Türkiye’yi ne diğer ülkeleri. Bu bir görünüm ayrımıdır; veriler şifreyle korunmaz. Gerçek kişisel veri girmeyin.</p>';
+  const not=window.JB?'<p class="durum">Giriş sunucuda doğrulanır: Türkiye tüm ülkeleri ayrıntısıyla görür; her ülke yalnız kendi kayıtlarını görür, ne Türkiye’yi ne diğer ülkeleri. Kayıtlar bu sunucuda tutulur.</p>':'<p class="durum">Demo girişi: Türkiye tüm ülkeleri ayrıntısıyla görür; her ülke yalnız kendisini görür, ne Türkiye’yi ne diğer ülkeleri. Bu bir görünüm ayrımıdır; veriler şifreyle korunmaz. Gerçek kişisel veri girmeyin.</p>';
   if(!ui.girisUlke)return `<section class="giris"><div class="logo buyuk" aria-hidden="true">jobbridge</div><h1>Giriş</h1><p>Önce ülkenizi seçin.</p><div class="gulke">${U.map(u=>`<button type="button" class="gbtn" data-gulke="${esc(u.id)}"><span class="kod${u.id==='tr'?' tr':''}">${esc(u.kod||u.id.toUpperCase())}</span>${esc(u.ad)}</button>`).join('')}</div>${not}</section>`;
   const u=U.find(x=>x.id===ui.girisUlke)||{ad:''};
   return `<section class="giris"><h1>${esc(u.ad)} · Giriş</h1><form id="gForm" novalidate>
@@ -897,10 +897,11 @@ function sifremiDegistir(){
     <input type="text" autocomplete="username" value="${esc(k.kullanici)}" hidden readonly>`,async()=>{
     const s0=$('#f_ks0').value,s1=$('#f_ks1').value;
     if(!s0){$('#cdurum').textContent='Mevcut şifrenizi yazın.';$('#f_ks0').focus();return false}
-    const g=benimHesap();if(!g||g.sifre!==sifreOzet(g.kullanici,s0)){$('#cdurum').textContent='Mevcut şifre hatalı; yeniden yazın.';$('#f_ks0').value='';$('#f_ks0').focus();return false}
+    const g=benimHesap();if(!g||(!window.JB&&g.sifre!==sifreOzet(g.kullanici,s0))){$('#cdurum').textContent='Mevcut şifre hatalı; yeniden yazın.';$('#f_ks0').value='';$('#f_ks0').focus();return false}
     const m=sifreHata(s1,$('#f_ks2').value)||(s1===s0?'Yeni şifre mevcut şifreyle aynı olamaz.':'');
     if(m){$('#cdurum').textContent=m;return false}
-    await yaz('kullanicilar',{...g,sifre:sifreOzet(g.kullanici,s1)});tost('Şifreniz değiştirildi');return true;
+    try{await yaz('kullanicilar',{...g,sifre:sifreOzet(g.kullanici,s1),...(window.JB?{sifreEski:sifreOzet(g.kullanici,s0)}:{})})}catch(er){if(er?.code==='eski_sifre'){$('#cdurum').textContent='Mevcut şifre hatalı; yeniden yazın.';$('#f_ks0').value='';$('#f_ks0').focus();return false}throw er}
+    tost('Şifreniz değiştirildi');return true;
   });
 }
 
@@ -1375,7 +1376,7 @@ function ciz(){
   document.body.classList.toggle('giriste',!ui.oturum);oturumCiz();
   if(!ui.oturum){$('#agac').innerHTML='';if(!(ui.girisUlke&&$('#gForm')))$('#ana').innerHTML=girisCiz();return}
   if(!yuklendi.has('kullanicilar')){$('#agac').innerHTML='';$('#ana').innerHTML='<p class="durum">Yükleniyor…</p>';return}
-  if(!benimHesap()){cikisYap();tost('Hesabınız silindi; başka bir hesapla girin.');return}
+  if(!benimHesap()){cikisYap();tost(window.JB?'Oturumunuz kapandı; yeniden giriş yapın.':'Hesabınız silindi; başka bir hesapla girin.');return}
   const r=rota();agacCiz(r);
   if(r.tip==='yok'){$('#ana').innerHTML=bosKutu('Bu hesabın ülkesi artık kayıtlı değil. Çıkış yapıp başka bir hesapla girin.');return}
   /* CV yazılırken ortak kayıttan gelen güncellemeler formu silmesin */
@@ -1697,7 +1698,7 @@ let tt;function tost(m){const t=$('#tost');t.textContent=m;t.classList.add('g');
 /* ---------- Olaylar ---------- */
 function temaEtiket(){const k=document.documentElement.dataset.tema==='dark',b=$('#temaDegis'),m=k?'Aydınlık temaya geç':'Koyu temaya geç';if(b){b.setAttribute('aria-label',m);b.title=m}}
 $('#temaDegis').addEventListener('click',()=>{const k=document.documentElement.dataset.tema!=='dark';document.documentElement.dataset.tema=k?'dark':'light';try{localStorage.setItem('calisan-transfer-tema',k?'dark':'light')}catch(_){}temaEtiket()});temaEtiket();
-function cikisYap(){ui.oturum=null;ui.girisUlke=null;try{sessionStorage.removeItem('calisan-transfer-oturum')}catch(_){}if(location.hash&&location.hash!=='#')history.replaceState(null,'',location.pathname+location.search);ciz()}
+function cikisYap(){if(window.JB&&ui.oturum)JB.cikis();ui.oturum=null;ui.girisUlke=null;try{sessionStorage.removeItem('calisan-transfer-oturum')}catch(_){}if(location.hash&&location.hash!=='#')history.replaceState(null,'',location.pathname+location.search);ciz()}
 async function guvenli(f){try{await f()}catch(e){hataGoster(e)}}
 document.addEventListener('click',e=>{
   const gu=e.target.closest('[data-gulke]');if(gu){ui.girisUlke=gu.dataset.gulke||null;$('#ana').innerHTML=girisCiz();($('#gKul')||$('.gbtn'))?.focus();return}
@@ -1762,6 +1763,12 @@ if(e.target.id==='sTalep'){ui.sTalep=e.target.value;ciz()}if(e.target.id==='sDur
 document.addEventListener('submit',e=>{if(e.target.id!=='gForm')return;e.preventDefault();
   const kul=$('#gKul').value.trim(),sf=$('#gSifre').value,hata=$('#gHata');
   if(!kul||!sf){hata.textContent='Kullanıcı adını ve şifreyi yazın.';(kul?$('#gSifre'):$('#gKul')).focus();return}
+  if(window.JB){const btn=e.target.querySelector('button[type=submit],button:not([type])');if(btn)btn.disabled=true;hata.textContent='Giriş yapılıyor…';const ku=kul.toLowerCase();
+    JB.giris(ui.girisUlke,ku,sha256(`ctd:${ku}:${sf}`)).then(o=>{
+      ui.oturum={ulke:o.ulke,kullanici:o.kullanici,ad:o.ad||''};try{sessionStorage.setItem('calisan-transfer-oturum',JSON.stringify(ui.oturum))}catch(_){}
+      ui.girisUlke=null;const hd=o.rol==='cv'?'#cv':o.ulke==='tr'?'#turkiye':'#ulke-'+o.ulke;if(location.hash!==hd)location.hash=hd;else ciz();
+    },er=>{if(btn)btn.disabled=false;hata.textContent=er?.code==='cok_deneme'?'Çok fazla hatalı deneme yapıldı; 15 dakika sonra yeniden deneyin.':er?.code==='giris'?'Kullanıcı adı ya da şifre hatalı. Seçtiğiniz ülkenin hesabıyla girin.':'Sunucuya ulaşılamadı; bağlantınızı denetleyip yeniden deneyin.';$('#gSifre').value='';$('#gSifre').focus()});
+    return}
   if(db&&!yuklendi.has('kullanicilar')){hata.textContent='Kayıtlar yükleniyor; birkaç saniye sonra yeniden deneyin.';return}
   const k=S.kullanicilar.find(x=>x.ulke===ui.girisUlke&&norm(x.kullanici)===norm(kul));
   if(!k||k.sifre!==sha256(`ctd:${k.kullanici}:${sf}`)){hata.textContent='Kullanıcı adı ya da şifre hatalı. Seçtiğiniz ülkenin hesabıyla girin.';$('#gSifre').value='';$('#gSifre').focus();return}
@@ -1783,6 +1790,7 @@ const ornekNotu=()=>[...S.ulkeler,...S.adaylar,...S.talepler,...S.surecler,...S.
   if(window.claude){try{[c,assets]=await Promise.all([window.claude.use('db'),window.claude.use('assets').catch(()=>null)])}catch(_){}}
   else assets={upload:async(b,o)=>{const id='yerel'+yeniId();GECICI[id]=URL.createObjectURL(b);return{id,url:GECICI[id],sizeBytes:b.size,contentType:o?.type||b.type}},delete:async()=>({deleted:true})};
   if(!c){localYukle();if(!S.kullanicilar.length&&window.ORNEK_VERI)S.kullanicilar=JSON.parse(JSON.stringify(window.ORNEK_VERI.kullanicilar||[]));for(const k in S)yuklendi.add(k);hazir=true;durum('Kayıtlar yalnızca bu tarayıcıda; yüklenen belgeler sayfa yenilenince açılamaz'+ornekNotu());ciz();return}
+  if(window.JB){const o=await JB.ben();ui.oturum=o;try{o?sessionStorage.setItem('calisan-transfer-oturum',JSON.stringify(o)):sessionStorage.removeItem('calisan-transfer-oturum')}catch(_){}}
   db=c;hazir=true;let gelen=0;
   const zaman=setTimeout(()=>durum('Ortak kayda ulaşılamıyor, deneniyor…'),10000);
   const KOL=Object.keys(S);for(const col of KOL)db.collection(col).onSnapshot(sn=>{

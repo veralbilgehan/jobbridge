@@ -72,6 +72,22 @@ Betik son commit'ten `dist/jobbridge-<sürüm>.tar.gz` paketini çıkarır, sunu
 
 `bigsafer-server` üzerinde böyle çalışıyor: kayıtlar `~/jobbridge/veri`, kapı 8095.
 
+### İnternetten erişim (Cloudflare Tunnel)
+
+Yayın adresi: **https://jobbridge.bigsafer-helpdesk.com**. Sunucuda `~/jobbridge/cloudflared/` altında ayrı bir tünel (`cloudflared-jobbridge` kapsayıcısı) `localhost:8095`'e bağlanır; modemde kapı açılmaz, HTTPS'i Cloudflare sağlar.
+
+```yaml
+# ~/jobbridge/cloudflared/config.yml
+tunnel: <tünel-kimliği>
+credentials-file: /h/.cloudflared/<tünel-kimliği>.json
+ingress:
+  - hostname: jobbridge.bigsafer-helpdesk.com
+    service: http://localhost:8095
+  - service: http_status:404
+```
+
+Sunucu yalnız aynı makinedeki vekilden gelen `CF-Connecting-IP` / `X-Forwarded-Proto` başlıklarına güvenir: hatalı giriş sınırı ziyaretçi başına uygulanır, HTTPS üzerinden oturum çerezi `Secure` olur. Kişisel veri girilecekse Cloudflare Access ile adresi yalnız izinli e-postalara açmak önerilir.
+
 ### Yedek
 
 Tüm veri `~/jobbridge/veri` klasöründedir. Düzenli yedek alın, örneğin:
@@ -82,5 +98,5 @@ tar czf jobbridge-yedek-$(date +%F).tgz -C ~/jobbridge veri
 
 ### Güvenlik notları
 
-- Sunucu HTTP konuşur. Yalnız yerel ağda ya da Tailscale gibi özel bir ağda kullanın. İnternete açmadan önce HTTPS'li bir ters vekil koyun (`deploy/nginx-jobbridge.conf`).
+- Sunucunun kendisi HTTP konuşur. İnternete yalnız HTTPS'li bir vekil üzerinden açın: Cloudflare Tunnel (yukarıda) ya da `deploy/nginx-jobbridge.conf`.
 - Gerçek kişisel veri (pasaport, kimlik numarası, adres) girmeden önce HTTPS, yedek ve şifre değişikliklerini tamamlayın.

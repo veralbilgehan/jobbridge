@@ -240,6 +240,7 @@ details.kisi[open]>summary{border-bottom:1px dashed var(--line)}
 .sson{font-size:14px}
 .uyar{color:var(--red);font-size:13px;font-weight:600}
 .oturum{flex-wrap:wrap}
+.oturum .kim{white-space:nowrap;color:#fff;display:inline-flex;gap:.3em;align-items:baseline;min-width:max-content}.oturum .kim b{color:#fff;font-weight:700}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .kultab td .kod{margin-right:6px;height:22px;font-size:12px}
 .kultab td.is{text-align:right;white-space:nowrap}
@@ -795,7 +796,7 @@ function rota(){
   return (r.tip==='ulke'||r.tip==='surec')&&r.id===o.ulke?r:{tip:'ulke',id:o.ulke};
 }
 function oturumCiz(){const el=$('#oturum');if(!el)return;const o=ui.oturum;
-  el.innerHTML=o?`<span>${esc(o.ulke==='tr'?'Türkiye':ulkeAd(o.ulke))} · <b>${esc(o.kullanici)}</b></span><button class="btn kucuk" type="button" id="sifreDegis">Şifremi değiştir</button><button class="btn kucuk" type="button" id="cikis">Çıkış</button>`:''}
+  el.innerHTML=o?`<span class="kim" title="Giriş yapan hesap">${esc(o.ulke==='tr'?'Türkiye':ulkeAd(o.ulke))} · <b>${esc(o.kullanici||o.ad||'')}</b></span><button class="btn kucuk" type="button" id="sifreDegis">Şifremi değiştir</button><button class="btn kucuk" type="button" id="cikis">Çıkış</button>`:''}
 function girisCiz(){
   const U=[{id:'tr',ad:'Türkiye',kod:'TR'},...[...S.ulkeler].sort((a,b)=>a.ad.localeCompare(b.ad,'tr'))];
   const not=window.JB?'<p class="durum">Giriş sunucuda doğrulanır: Türkiye tüm ülkeleri ayrıntısıyla görür; her ülke yalnız kendi kayıtlarını görür, ne Türkiye’yi ne diğer ülkeleri. Kayıtlar bu sunucuda tutulur.</p>':'<p class="durum">Demo girişi: Türkiye tüm ülkeleri ayrıntısıyla görür; her ülke yalnız kendisini görür, ne Türkiye’yi ne diğer ülkeleri. Bu bir görünüm ayrımıdır; veriler şifreyle korunmaz. Gerçek kişisel veri girmeyin.</p>';

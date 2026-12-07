@@ -262,6 +262,13 @@ def yaz(ben, col, id_, veri):
     if col in ('ulkeler', 'sahipler'):
         if not tr:
             return 'yetki'
+        if col == 'ulkeler':
+            ad = str(yeni.get('ad') or '').replace('İ', 'i').replace('I', 'ı').strip().lower()
+            if not ad or id_ == 'tr':
+                return 'gecersiz'
+            if any(u['id'] != id_ and str(u.get('ad') or '').replace('İ', 'i').replace('I', 'ı').strip().lower() == ad
+                   for u in S['ulkeler'].values()):
+                return 'ayni'
     elif col == 'adaylar':
         if not tr and (yeni.get('ulke') != ul or (eski and eski.get('ulke') != ul)):
             return 'yetki'

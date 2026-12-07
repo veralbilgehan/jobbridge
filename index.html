@@ -325,13 +325,14 @@ label.evm.pasif{opacity:.55;cursor:default}
 .cvust{display:flex;gap:12px 18px;flex-wrap:wrap;align-items:end;margin-bottom:18px}
 .cvust label.f{width:min(100%,360px)}
 .cvhesap{display:flex;align-items:center;gap:10px;min-height:44px}
-.cvizgara{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:24px;align-items:start}
+.cvizgara{display:flex;flex-direction:column;gap:14px}
 .cvbolum{background:var(--kart);border:1px solid var(--line);border-radius:14px;padding:14px 16px 16px;margin-bottom:14px;box-shadow:var(--golge)}
 .cvbolum h3{margin:0 0 10px;font-size:17px}
-.cvalan{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px}
-.cvsatir{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 12px;background:var(--soft)}
+.cvalan{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px 14px}
+.cvsatir{border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px;display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px 12px;background:var(--soft)}
 .cvsatir .btn{grid-column:1/-1;justify-self:end}
-.cvsag{position:sticky;top:16px}
+.cvsag{order:-1;position:sticky;top:0;z-index:5;background:var(--kart);border:1px solid var(--line);border-radius:14px;padding:10px 14px;box-shadow:var(--golge);display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px}
+.cvsag .cvaksiyon{margin:0}.cvsag #cvDurum{margin:0;min-height:0}
 .cvaksiyon{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
 #cvDurum{margin:0 0 12px;min-height:20px}
 .cvon{position:relative;overflow:hidden;border-radius:8px;box-shadow:0 10px 30px rgb(21 19 46/.16);background:#fff}
@@ -1284,7 +1285,7 @@ function cvSayfa(id){
   const kilit=benimHesap()?.rol==='cv';
   if(!yuklendi.has('adaylar'))return '<p class="durum">Yükleniyor…</p>';
   const a=id==='yeni'?(ui.cvYeni??={id:yeniId(),ulke:ui.oturum.ulke,belgeler:{},eklenme:bugun()}):S.adaylar.find(x=>x.id===id)||(id&&ui.cvT?.id===id?ui.cvT:null);
-  let h=`<div class="bas"><div><h1>${kilit?'CV’m':'CV oluştur'}</h1><p>${kilit?'Başvuracağınız ülkeyi ve işi yazın, boşlukları doldurun. Sağdaki CV siz yazdıkça oluşur; “PDF olarak kaydet” ile dosyanıza eklenir.':'Kişiyi seçin, başvuracağı ülkeyi ve işi yazın, boşlukları doldurun. Sağdaki CV siz yazdıkça oluşur; PDF olarak kaydedince kişinin dosyasına “CV” belgesi olarak eklenir.'}</p></div></div>`;
+  let h=`<div class="bas"><div><h1>${kilit?'CV’m':'CV oluştur'}</h1><p>${kilit?'Başvuracağınız ülkeyi ve işi yazın, boşlukları doldurun. “PDF olarak kaydet” ile CV’niz hazırlanıp dosyanıza eklenir.':'Kişiyi seçin, başvuracağı ülkeyi ve işi yazın, boşlukları doldurun. “PDF olarak kaydet” ile CV hazırlanıp kişinin dosyasına “CV” belgesi olarak eklenir.'}</p></div></div>`;
   if(!kilit){const K=[...S.adaylar.filter(x=>x.ulke===ui.oturum.ulke),...(ui.cvT&&id===ui.cvT.id&&!S.adaylar.some(x=>x.id===id)?[ui.cvT]:[])].sort((x,y)=>adSoyad(x).localeCompare(adSoyad(y),'tr'));
     h+=`<div class="cvust"><label class="f" for="cvKisi"><span>Kişi</span><select id="cvKisi"><option value="">Seçin</option><option value="yeni"${id==='yeni'?' selected':''}>+ Yeni kişi</option>${K.map(x=>`<option value="${esc(x.id)}"${x.id===id?' selected':''}>${esc(adSoyad(x))}${x.meslek?' · '+esc(x.meslek):''}</option>`).join('')}</select></label>${a&&id!=='yeni'?cvHesapBilgi(a):''}</div>`}
   if(!a)return h+bosKutu(kilit?'Bu hesaba bağlı kişi kaydı bulunamadı. Ofisinize başvurun.':id?'Bu kişi bulunamadı.':'CV’sini hazırlayacağınız kişiyi yukarıdan seçin ya da yeni kişi ekleyin.');
@@ -1301,8 +1302,7 @@ function cvSayfa(id){
     <section class="cvbolum"><h3>Sertifikalar ve kurslar</h3><div class="cvalan">${cvAlan(['sertifikalar','Sertifikalar','a',0,null,'Örn. MIG kaynak sertifikası, 2021'],f.sertifikalar,'data-cf="sertifikalar"')}</div></section>
   </form>
   <aside class="cvsag"><div class="cvaksiyon"><button class="btn" type="button" data-is="cvKaydet">Bilgileri kaydet</button><button class="btn ana" type="button" data-is="cvPdf">PDF olarak kaydet${kilit?'':' ve dosyaya ekle'}</button></div>
-    <p class="durum" id="cvDurum" aria-live="polite">${cvDurumHtml(dosya)}</p>
-    <div class="cvon" id="cvOn">${cvKagitHtml(v)}</div></aside></div>`;
+    <p class="durum" id="cvDurum" aria-live="polite">${cvDurumHtml(dosya)}</p></aside></div>`;
   return h;
 }
 function cvDurumHtml(d){const u=d?blobUrl(d.id):'';return d?`Kayıtlı CV: ${u?`<a href="${esc(u)}" target="_blank" rel="noopener">${esc(d.ad)}</a>`:esc(d.ad)} · ${esc(trTarih(d.tarih))}. Yeni PDF eskisinin yerine geçer.`:'Henüz PDF CV yok.'}

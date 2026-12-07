@@ -668,9 +668,13 @@ function eksikler(a){
 const tamlik=a=>Math.round((1-eksikler(a).length/(ZORUNLU.length+BELGE.length))*100);
 const rng=(mn,mx,u)=>mn!=null&&mx!=null?`${mn}–${mx}${u}`:mn!=null?`en az ${mn}${u}`:`en çok ${mx}${u}`;
 function aralik(v,mn,mx){if(v==null)return false;if(mn!=null&&v<mn)return false;if(mx!=null&&v>mx)return false;return true}
+const meslekUyar=(a,t)=>{const am=norm(a.meslek),tm=norm(t.meslek);return!!am&&!!tm&&(am.includes(tm)||tm.includes(am))};
+/* Talebin mesleğinde (ve yalnız belli bir ülke istendiyse o ülkede) kayıtlı adaylar */
+const meslekteki=t=>t.meslek?S.adaylar.filter(a=>meslekUyar(a,t)&&(!t.kaynak||a.ulke===t.kaynak)):S.adaylar;
+const meslekYokMetni=t=>`Bu sektörde, bu meslekte (${t.meslek}${t.kaynak?' · '+ulkeAd(t.kaynak):''}) çalışan aday bulunmamaktadır.`;
 function eslestir(a,t){
   const K=[];const ekle=(ad,w,ok,det)=>K.push({ad,w,ok,det});const yok='bilgi yok';
-  if(t.meslek){const am=norm(a.meslek),tm=norm(t.meslek);ekle('Meslek',3,!!am&&(am.includes(tm)||tm.includes(am)),a.meslek||yok)}
+  if(t.meslek)ekle('Meslek',3,meslekUyar(a,t),a.meslek||yok);
   if(t.cinsiyet&&t.cinsiyet!=='Farketmez')ekle('Cinsiyet',2,a.cinsiyet===t.cinsiyet,a.cinsiyet||yok);
   const y=yas(a.dogum),ymn=num(t.yasMin),ymx=num(t.yasMax);
   if(ymn!=null||ymx!=null)ekle('Yaş',2,aralik(y,ymn,ymx),y!=null?`${y} (${rng(ymn,ymx,'')})`:yok);
@@ -940,12 +944,14 @@ function talepPanel(t){
     ${t.isTanimi?`<p style="margin:0">${esc(t.isTanimi)}</p>`:''}
     <div class="sart">${sart.map(s=>`<span>${esc(s)}</span>`).join('')}</div>
     <div class="esik" role="group" aria-label="En düşük eşleşme"><span>Göster:</span>${BANT.map(b=>`<button type="button" data-esik="${b}" aria-pressed="${ui.esik===b}">${b===100?'Yalnız %100':'%'+b+'+'}</button>`).join('')}</div></div>`;
+  const yokMeslek=t.meslek&&!meslekteki(t).length;
+  if(yokMeslek)h+=`<div class="alarm" role="alert" style="margin:16px 0 0"><div class="alarmbas"><b>${esc(meslekYokMetni(t))}</b></div><p>Gönderen ülkeler bu meslekte aday eklediğinde burada görünür. Aşağıdakiler başka meslekten, yalnız diğer vasıflarla eşleşen kişilerdir.</p></div>`;
   if(sec.length)h+=`<div class="bant"><h3>Seçilenler <small>${sec.length}/${esc(t.adet||'?')}</small></h3>${sec.map(id=>{const a=S.adaylar.find(x=>x.id===id);return a?esSatir({a,...eslestir(a,t)},t,true):''}).join('')}</div>`;
   for(const b of BANT.filter(b=>b>=ui.esik)){
     const g=L.filter(x=>bantOf(x.pct)===b&&!sec.includes(x.a.id));if(!g.length)continue;
     h+=`<div class="bant"><h3>${b===100?'Tam eşleşme %100':`%${b} ve üzeri`}<small>${g.length} aday</small></h3>${g.map(x=>esSatir(x,t,false,dolu)).join('')}</div>`;
   }
-  if(!L.filter(x=>!sec.includes(x.a.id)).length)h+=`<div class="bant"><p class="durum" style="padding:16px 0">Bu eşikte aday yok. Eşiği düşürün ya da gönderen ülkelere aday ekleyin.</p></div>`;
+  if(!L.filter(x=>!sec.includes(x.a.id)).length)h+=`<div class="bant"><p class="durum" style="padding:16px 0">${yokMeslek?esc(meslekYokMetni(t)):'Bu eşikte aday yok. Eşiği düşürün ya da gönderen ülkelere aday ekleyin.'}</p></div>`;
   return h+'</section>';
 }
 function esSatir(x,t,secili,dolu){
@@ -1665,7 +1671,7 @@ function talepOzet(t){
     ['Sabıka',t.sabikaTemiz?'Temiz olmalı':''],['Sağlık',t.saglikSart?'Sağlıklı olmalı':''],['Gönderen ülke',t.kaynak?ulkeAd(t.kaynak):'Tüm ülkeler']];
   const imkan=[['Ücret',t.maas],['Çalışacağı yer',t.sehir],['Kalış süresi',t.sure?`${t.sure} ay`:''],['Konaklama',t.konaklama],['Yemek',t.yemek],['Ulaşım',t.ulasim],['Çalışma saatleri',t.calismaSaati],['Diğer imkânlar',t.digerImkan],...ekBolumL(t,'Sunulan imkânlar').map(x=>[x.ad||'—',x.deger])];
   vasif.push(...['Kişide aranan nitelikler','Şartlar'].flatMap(b=>ekBolumL(t,b)).map(x=>[x.ad||'—',x.deger]));const isEk=ekBolumL(t,'Müşteri ve iş');
-  return `<div class="ktalep"><div class="kbas"><div><b>${esc(t.meslek)}</b> · ${esc(t.adet||'?')} kişi <span class="bilgi">· seçilen ${(t.secilenler||[]).length}</span></div>
+  return `<div class="ktalep"><div class="kbas"><div><b>${esc(t.meslek)}</b> · ${esc(t.adet||'?')} kişi <span class="bilgi">· seçilen ${(t.secilenler||[]).length}</span>${t.meslek&&!meslekteki(t).length?`<div class="bilgi" style="color:var(--red);font-weight:600">${esc(meslekYokMetni(t))}</div>`:''}</div>
     <div class="bact"><button type="button" class="chip" data-talep="${esc(t.id)}">Eşleştirmeyi aç</button><button class="btn kucuk" type="button" data-is="talepDuzenle" data-id="${esc(t.id)}">Talebi düzenle</button></div></div>
     ${t.isTanimi?`<p>${esc(t.isTanimi)}</p>`:''}${isEk.length?`<dl class="sdl">${isEk.map(x=>kv(x.ad||'—',x.deger)).join('')}</dl>`:''}
     <div class="kiki"><div><h4>Aranan vasıflar</h4><dl class="sdl">${vasif.map(([l,v])=>kv(l,v)).join('')}</dl></div>

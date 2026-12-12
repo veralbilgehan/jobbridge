@@ -105,8 +105,7 @@ tar czf jobbridge-yedek-$(date +%F).tgz -C ~/jobbridge veri
 
 Sağ alttaki dil seçiciyle sayfa seçilen dile çevrilir; **Orijinal** düğmesi Türkçeye döndürür. Seçilen dil ve açık/kapalı durumu tarayıcıda hatırlanır.
 
+- Yalnız ücretsiz servis kullanılır (MyMemory, anahtarsız); ücretli servis yoktur. Ücretsiz servisin günlük kotası düşük, kalitesi değişkendir; güvenilir olmayan sonuçlar uygulanmaz, o yazılar Türkçe kalır.
+- Sunucu sürümünde çeviri önce `/api/cevir` üzerinden yapılır ve `JB_VERI/ceviri.json` dosyasında önbelleklenir; sunucunun kotası dolarsa tarayıcı ücretsiz servise kendisi sorar.
 - Modül: `ceviri/UniversalTranslator.js` (UMD; web, React/Vue, Electron/Tauri, WebView ve eklentilerde kullanılabilir). Değiştirdikten sonra `python ceviri/gom.py` ile `index.html` içine yeniden gömün.
-- Sunucu sürümünde çeviri `/api/cevir` üzerinden yapılır; anahtar sayfaya gitmez, sonuçlar `JB_VERI/ceviri.json` dosyasında önbelleklenir.
-- Servis seçimi: `JB_DEEPL_KEY` varsa DeepL, `JB_GEMINI_KEY` varsa Gemini (`JB_GEMINI_MODEL`, varsayılan `gemini-2.5-flash`), ikisi de yoksa anahtarsız MyMemory (günlük kotası düşük, kalitesi değişken). `JB_CEVIRI_SERVIS=mymemory|deepl|gemini` ile zorlanabilir.
-- Anahtarı sunucuda `~/jobbridge/ortam` dosyasına yazın (ör. `JB_DEEPL_KEY=...`, izin `chmod 600`); `deploy/deploy.sh` bu dosya varsa kapsayıcıya `--env-file` ile verir. Yeniden kurulum gerekir.
 - Gizlilik: yalnız sayfanın kendi kodunda geçen yazılar (düğme, başlık, açıklama) çevrilir. Kayıtlardaki ad, firma, kullanıcı adı ile TC, telefon, IBAN ve e-posta gibi yazılar çeviri servisine gönderilmez.

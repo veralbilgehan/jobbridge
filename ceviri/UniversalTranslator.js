@@ -7,10 +7,10 @@
  *                           "Orijinal" ile hepsi eski haline döner. Uygulamalar için uygundur.
  *   'alt':                  her paragrafın altına çeviri kutusu eklenir (çift dilli okuma). Makaleler için uygundur.
  *
- * Servisler:
- *   'sunucu'   : backendUrl'e POST {metinler, kaynak, hedef} → {ceviriler}. Anahtar sunucuda kalır (önerilen).
- *   'gemini'   : Google Gemini doğrudan (apiKey sayfada görünür; yalnız kendi cihazınızda/eklentide kullanın).
- *   'ucretsiz' : MyMemory ücretsiz servisi, anahtarsız (günlük kota düşük, kalite değişken).
+ * Servisler (yalnız ücretsiz):
+ *   'sunucu'   : backendUrl'e POST {metinler, kaynak, hedef} → {ceviriler}. Sunucu ücretsiz servisi çağırır ve önbellekler.
+ *                Sunucunun kotası dolarsa tarayıcı ücretsiz servise kendisi sorar (yedekUcretsiz).
+ *   'ucretsiz' : MyMemory ücretsiz servisi, doğrudan tarayıcıdan, anahtarsız (günlük kota düşük, kalite değişken).
  *
  * Kullanım:  window.cevirici = new UniversalTranslator({ servis: 'sunucu', backendUrl: '/api/cevir' }).baslat();
  * Metotlar:  toggle(), ac(), kapat(), dilDegistir('EN'), onbellegiTemizle(), yokEt()
@@ -76,8 +76,7 @@
     var kayitli = oku(K_DIL);
     this.ayarlar = {
       servis: s.servis || 'sunucu',
-      apiKey: s.apiKey || '',
-      geminiModel: s.geminiModel || 'gemini-2.5-flash',
+      yedekUcretsiz: s.yedekUcretsiz !== false,
       backendUrl: s.backendUrl || '/api/cevir',
       basliklar: s.basliklar || {},
       kaynakDil: (s.kaynakDil || 'TR').toUpperCase(),
@@ -368,10 +367,18 @@
 
   // ---------- servisler ----------
   P._cevir = function (metinler) {
-    var a = this.ayarlar;
-    if (a.servis === 'gemini') return this._gemini(metinler);
-    if (a.servis === 'ucretsiz') return this._ucretsiz(metinler);
-    return this._sunucu(metinler);
+    var self = this;
+    if (this.ayarlar.servis === 'ucretsiz') return this._ucretsiz(metinler);
+    return this._sunucu(metinler).then(function (r) {
+      if (!r.kota || !self.ayarlar.yedekUcretsiz) return r;
+      // Sunucunun ücretsiz kotası doldu: eksik kalanları tarayıcı kendi kotasıyla sorar.
+      var eksik = [], yer = [];
+      metinler.forEach(function (m, i) { if (r.ceviriler[i] == null) { eksik.push(m); yer.push(i); } });
+      return self._ucretsiz(eksik).then(function (y) {
+        yer.forEach(function (i, k) { r.ceviriler[i] = y.ceviriler[k]; });
+        return { ceviriler: r.ceviriler, kota: y.kota };
+      });
+    });
   };
 
   P._sunucu = function (metinler) {
@@ -387,33 +394,23 @@
     }).then(function (d) { return { ceviriler: d.ceviriler || [], kota: !!d.kota }; });
   };
 
-  P._gemini = function (metinler) {
-    var a = this.ayarlar, hedef = this.seciliDil.ad, kaynak = this.kaynak.ad;
-    var url = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(a.geminiModel) + ':generateContent?key=' + encodeURIComponent(a.apiKey);
-    return fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: 'Translate each string in this JSON array from ' + kaynak + ' to ' + hedef + '. These are user-interface texts of a web application. Return ONLY a JSON array of the same length and order, with no explanation.\n\n' + JSON.stringify(metinler) }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0 }
-      })
-    }).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (d) {
-        var t = d.candidates[0].content.parts[0].text, j = JSON.parse(t);
-        return { ceviriler: Array.isArray(j) && j.length === metinler.length ? j : [] };
-      });
-  };
-
   P._ucretsiz = function (metinler) {
-    var cift = this.kaynak.iso + '|' + this.seciliDil.iso, kota = false;
-    var is = metinler.map(function (m) {
-      var url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(m) + '&langpair=' + encodeURIComponent(cift);
-      return fetch(url).then(function (r) { return r.json(); }).then(function (d) {
-        if (d.quotaFinished) { kota = true; return null; }
-        return mymemorySec(d) || '';
-      }).catch(function () { return null; });
-    });
-    return Promise.all(is).then(function (c) { return { ceviriler: c, kota: kota }; });
+    var cift = this.kaynak.iso + '|' + this.seciliDil.iso, kota = false, sonuc = new Array(metinler.length).fill(null), sira = 0;
+    function isci() {
+      if (kota || sira >= metinler.length) return Promise.resolve();
+      var i = sira++, url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(metinler[i]) + '&langpair=' + encodeURIComponent(cift);
+      return fetch(url).then(function (r) {
+        if (r.status === 429) { kota = true; return null; }
+        return r.json();
+      }).then(function (d) {
+        if (!d) return;
+        if (d.quotaFinished) { kota = true; return; }
+        sonuc[i] = mymemorySec(d) || '';
+      }).catch(function () {}).then(isci);
+    }
+    var isciler = [];
+    for (var k = 0; k < Math.min(4, metinler.length); k++) isciler.push(isci());
+    return Promise.all(isciler).then(function () { return { ceviriler: sonuc, kota: kota }; });
   };
 
   // MyMemory çoğu zaman topluluk çevirisi döndürür; makine çevirisini ya da kaliteli eşleşmeyi seçer, yoksa çevirmez.

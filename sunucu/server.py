@@ -59,7 +59,7 @@ HATALI = {}
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; "
        "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdnjs.cloudflare.com; "
        "font-src 'self' data: https://fonts.gstatic.com https://cdnjs.cloudflare.com; img-src 'self' data: blob:; "
-       "connect-src 'self'; worker-src 'self' blob: https://cdnjs.cloudflare.com; frame-src 'self' blob:; "
+       "connect-src 'self' https://api.mymemory.translated.net; worker-src 'self' blob: https://cdnjs.cloudflare.com; frame-src 'self' blob:; "
        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
 
@@ -374,10 +374,8 @@ def tur_dogru(tur, bas):
 # ---------- HTTP ----------
 
 # ----- çeviri vekili (/api/cevir) -----
-# Sayfadaki yazılar burada çevrilir; anahtar sayfaya hiç gitmez. Sonuçlar diske önbelleklenir,
-# aynı yazı bir dil için bir kez çevrilir. Servis ortam değişkenleriyle seçilir:
-#   JB_DEEPL_KEY varsa DeepL, JB_GEMINI_KEY varsa Gemini, ikisi de yoksa MyMemory (anahtarsız, kotası düşük).
-#   JB_CEVIRI_SERVIS=mymemory|deepl|gemini ile zorlanabilir.
+# Sayfadaki yazılar burada ücretsiz MyMemory servisiyle çevrilir (anahtarsız, ücretli servis yok).
+# Sonuçlar diske önbelleklenir; aynı yazı bir dil için bir kez çevrilir.
 CEVIRI_KAYIT = os.path.join(VERI, 'ceviri.json')
 CEVIRI = {}
 CEVIRI_IP = {}
@@ -392,13 +390,6 @@ CEVIRI_PENCERE = 600
 
 
 def ceviri_servisi():
-    s = os.environ.get('JB_CEVIRI_SERVIS', '').strip().lower()
-    if s in ('mymemory', 'deepl', 'gemini'):
-        return s
-    if os.environ.get('JB_DEEPL_KEY'):
-        return 'deepl'
-    if os.environ.get('JB_GEMINI_KEY'):
-        return 'gemini'
     return 'mymemory'
 
 
@@ -485,33 +476,6 @@ def cevir_mymemory(metinler, kaynak, hedef):
     return sonuc, kota[0]
 
 
-DEEPL_HEDEF = {'en': 'EN-GB', 'pt': 'PT-PT', 'zh-CN': 'ZH-HANS', 'zh': 'ZH-HANS'}
-
-
-def cevir_deepl(metinler, kaynak, hedef):
-    anahtar = os.environ.get('JB_DEEPL_KEY', '')
-    kok = 'https://api-free.deepl.com' if anahtar.endswith(':fx') else 'https://api.deepl.com'
-    d = http_json(kok + '/v2/translate', {'text': metinler, 'source_lang': kaynak.split('-')[0].upper(),
-                                         'target_lang': DEEPL_HEDEF.get(hedef, hedef.upper())},
-                  {'Authorization': 'DeepL-Auth-Key ' + anahtar}, sure=30)
-    t = [x.get('text') for x in d.get('translations') or []]
-    return (t if len(t) == len(metinler) else [None] * len(metinler)), False
-
-
-def cevir_gemini(metinler, kaynak, hedef):
-    model = os.environ.get('JB_GEMINI_MODEL', 'gemini-2.5-flash')
-    url = ('https://generativelanguage.googleapis.com/v1beta/models/' + quote(model, safe='') +
-           ':generateContent?key=' + quote(os.environ.get('JB_GEMINI_KEY', ''), safe=''))
-    istem = (f'Translate each string in this JSON array from language code "{kaynak}" to language code "{hedef}". '
-             'They are user-interface texts of a worker-transfer web application. Keep numbers, names and punctuation. '
-             'Return ONLY a JSON array of the same length and order.\n\n' + json.dumps(metinler, ensure_ascii=False))
-    d = http_json(url, {'contents': [{'parts': [{'text': istem}]}],
-                        'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0}}, sure=60)
-    j = json.loads(d['candidates'][0]['content']['parts'][0]['text'])
-    ok = isinstance(j, list) and len(j) == len(metinler)
-    return ([str(x) if x is not None else None for x in j] if ok else [None] * len(metinler)), False
-
-
 def cevir(metinler, kaynak, hedef):
     anahtar = f'{kaynak}|{hedef}'
     with ceviri_kilit:
@@ -519,12 +483,10 @@ def cevir(metinler, kaynak, hedef):
         eksik = list(dict.fromkeys(m for m in metinler if m not in harita))
     kota = False
     if eksik:
-        servis = ceviri_servisi()
-        f = {'deepl': cevir_deepl, 'gemini': cevir_gemini}.get(servis, cevir_mymemory)
         try:
-            sonuc, kota = f(eksik, kaynak, hedef)
+            sonuc, kota = cevir_mymemory(eksik, kaynak, hedef)
         except Exception as e:
-            print(f'çeviri hatası ({servis}): {type(e).__name__}', flush=True)
+            print(f'çeviri hatası: {type(e).__name__}', flush=True)
             sonuc = [None] * len(eksik)
         with ceviri_kilit:
             for m, c in zip(eksik, sonuc):

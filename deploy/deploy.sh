@@ -18,7 +18,8 @@ scp "dist/$PAKET" "$HEDEF:jobbridge/paketler/"
 ssh "$HEDEF" "set -e
 docker build -q -t jobbridge:$SURUM -t jobbridge:latest - < ~/jobbridge/paketler/$PAKET
 docker rm -f jobbridge >/dev/null 2>&1 || true
-docker run -d --name jobbridge --restart unless-stopped -p $KAPI:8080 \
+ORTAM=''; [ -f \$HOME/jobbridge/ortam ] && ORTAM=\"--env-file \$HOME/jobbridge/ortam\"
+docker run -d --name jobbridge --restart unless-stopped -p $KAPI:8080 \$ORTAM \
   -v \$HOME/jobbridge/veri:/veri jobbridge:$SURUM >/dev/null
 sleep 3; docker ps --filter name=jobbridge --format '{{.Image}} {{.Status}}'"
 echo "Kuruldu: jobbridge:$SURUM → http://<sunucu>:$KAPI/"

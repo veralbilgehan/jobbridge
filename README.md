@@ -108,4 +108,5 @@ Sağ alttaki dil seçiciyle sayfa seçilen dile çevrilir; **Orijinal** düğmes
 - Modül: `ceviri/UniversalTranslator.js` (UMD; web, React/Vue, Electron/Tauri, WebView ve eklentilerde kullanılabilir). Değiştirdikten sonra `python ceviri/gom.py` ile `index.html` içine yeniden gömün.
 - Sunucu sürümünde çeviri `/api/cevir` üzerinden yapılır; anahtar sayfaya gitmez, sonuçlar `JB_VERI/ceviri.json` dosyasında önbelleklenir.
 - Servis seçimi: `JB_DEEPL_KEY` varsa DeepL, `JB_GEMINI_KEY` varsa Gemini (`JB_GEMINI_MODEL`, varsayılan `gemini-2.5-flash`), ikisi de yoksa anahtarsız MyMemory (günlük kotası düşük, kalitesi değişken). `JB_CEVIRI_SERVIS=mymemory|deepl|gemini` ile zorlanabilir.
+- Anahtarı sunucuda `~/jobbridge/ortam` dosyasına yazın (ör. `JB_DEEPL_KEY=...`, izin `chmod 600`); `deploy/deploy.sh` bu dosya varsa kapsayıcıya `--env-file` ile verir. Yeniden kurulum gerekir.
 - Gizlilik: yalnız sayfanın kendi kodunda geçen yazılar (düğme, başlık, açıklama) çevrilir. Kayıtlardaki ad, firma, kullanıcı adı ile TC, telefon, IBAN ve e-posta gibi yazılar çeviri servisine gönderilmez.

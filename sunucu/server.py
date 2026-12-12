@@ -28,6 +28,9 @@ from concurrent.futures import ThreadPoolExecutor
 KOK = os.path.dirname(os.path.abspath(__file__))
 SAYFA = os.path.join(KOK, '..', 'index.html')
 SHIM = os.path.join(KOK, 'jb-sunucu.js')
+CEVIRI_MODUL = os.path.join(KOK, '..', 'ceviri', 'UniversalTranslator.js')
+# Çeviri ucunu (/api/cevir) ve modülü (/ceviri.js) kullanabilecek başka siteler (virgülle).
+CEVIRI_KOKENLER = {k.strip().rstrip('/') for k in os.environ.get('JB_CEVIRI_KOKENLER', 'https://skillbridge.com.tr,https://www.skillbridge.com.tr').split(',') if k.strip()}
 VERI = os.environ.get('JB_VERI', '/veri')
 PORT = int(os.environ.get('JB_PORT', '8080'))
 DOSYA_KLASOR = os.path.join(VERI, 'dosyalar')
@@ -398,9 +401,9 @@ def ceviri_servisi():
     return 'libretranslate' if LIBRE_URL else 'mymemory'
 
 
-def libre_diller():
+def libre_diller(istenen=None):
     # Motorun yüklediği diller; 10 dakikada bir yenilenir.
-    if time.time() - LIBRE_DILLER['zaman'] > 600 or not LIBRE_DILLER['kume']:
+    if time.time() - LIBRE_DILLER['zaman'] > (60 if istenen and not istenen <= LIBRE_DILLER['kume'] else 600) or not LIBRE_DILLER['kume']:
         try:
             d = http_json(LIBRE_URL + '/languages', sure=10)
             LIBRE_DILLER['kume'] = {x.get('code') for x in d if isinstance(x, dict)}
@@ -512,7 +515,7 @@ def cevir(metinler, kaynak, hedef):
     if eksik:
         try:
             # Kendi motorumuz bu dili biliyorsa yazılar sunucudan çıkmaz; bilmiyorsa (ör. Özbekçe) ücretsiz MyMemory denenir.
-            if LIBRE_URL and {libre_kod(kaynak), libre_kod(hedef)} <= libre_diller():
+            if LIBRE_URL and {libre_kod(kaynak), libre_kod(hedef)} <= libre_diller({libre_kod(kaynak), libre_kod(hedef)}):
                 sonuc, kota = cevir_libre(eksik, kaynak, hedef)
             else:
                 sonuc, kota = cevir_mymemory(eksik, kaynak, hedef)
@@ -534,6 +537,21 @@ class Isleyici(BaseHTTPRequestHandler):
 
     def log_message(self, fmt, *args):
         pass
+
+    def koken_basliklari(self):
+        k = (self.headers.get('Origin') or '').rstrip('/')
+        if k and k in CEVIRI_KOKENLER:
+            return {'Access-Control-Allow-Origin': k, 'Vary': 'Origin'}
+        return {}
+
+    def do_OPTIONS(self):
+        yol = urlparse(self.path).path
+        ek = self.koken_basliklari()
+        if yol != '/api/cevir' or not ek:
+            return self.hata(403, 'yetki')
+        ek.update({'Access-Control-Allow-Methods': 'POST', 'Access-Control-Allow-Headers': 'Content-Type, X-JB',
+                   'Access-Control-Max-Age': '86400'})
+        self.gonder(204, b'', 'text/plain', ek)
 
     def ortak_basliklar(self):
         self.send_header('X-Content-Type-Options', 'nosniff')
@@ -602,6 +620,10 @@ class Isleyici(BaseHTTPRequestHandler):
         yol = urlparse(self.path).path
         if yol in ('/', '/index.html'):
             return self.sayfa()
+        if yol == '/ceviri.js':
+            with open(CEVIRI_MODUL, 'rb') as f:
+                return self.gonder(200, f.read(), 'text/javascript; charset=utf-8',
+                                   {'Access-Control-Allow-Origin': '*', 'Cross-Origin-Resource-Policy': 'cross-origin'})
         if yol == '/jb-sunucu.js':
             with open(SHIM, 'rb') as f:
                 return self.gonder(200, f.read(), 'text/javascript; charset=utf-8')
@@ -738,10 +760,11 @@ class Isleyici(BaseHTTPRequestHandler):
                 or sum(len(m) for m in M) > CEVIRI_TOPLAM_SINIR):
             return self.hata(400, 'gecersiz')
         M = [m.strip() for m in M]
+        ek = self.koken_basliklari()
         if kaynak == hedef:
-            return self.gonder(200, {'ceviriler': M, 'kota': False})
+            return self.gonder(200, {'ceviriler': M, 'kota': False}, ek=ek)
         c, kota = cevir(M, kaynak, hedef)
-        self.gonder(200, {'ceviriler': c, 'kota': kota, 'servis': ceviri_servisi()})
+        self.gonder(200, {'ceviriler': c, 'kota': kota, 'servis': ceviri_servisi()}, ek=ek)
 
     def giris(self, d):
         ip, now = self.ip(), time.time()

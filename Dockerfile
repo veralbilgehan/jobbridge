@@ -4,6 +4,7 @@ FROM python:3.12-slim
 WORKDIR /app
 COPY index.html ./
 COPY sunucu/ ./sunucu/
+COPY ceviri/UniversalTranslator.js ./ceviri/
 
 # Kayıtlar /veri birimine yazılır; kapsayıcı yenilense de korunur.
 # JB_TOHUM=bos: ilk açılışta örnek veri yüklenmez, yalnız bir Türkiye hesabı açılır (şifresi günlüğe yazılır).

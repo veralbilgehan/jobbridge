@@ -5,7 +5,7 @@
 # Kurulumdan sonra deploy/deploy.sh jobbridge'i aynı ağa bağlar ve JB_LIBRE_URL'i verir.
 set -euo pipefail
 HEDEF="${1:?kullanım: bash deploy/ceviri-motoru.sh kullanici@sunucu}"
-DILLER="${JB_LIBRE_DILLER:-tr,en,id,tl,ru,az,ar,de}"
+DILLER="${JB_LIBRE_DILLER:-tr,en,id,tl,ky,ru,az,ar,de}"
 ssh "$HEDEF" "set -e
 docker network inspect jobbridge-ag >/dev/null 2>&1 || docker network create jobbridge-ag >/dev/null
 docker volume inspect jobbridge-lt >/dev/null 2>&1 || docker volume create jobbridge-lt >/dev/null

@@ -374,7 +374,8 @@ def tur_dogru(tur, bas):
 # ---------- HTTP ----------
 
 # ----- çeviri vekili (/api/cevir) -----
-# Sayfadaki yazılar burada ücretsiz MyMemory servisiyle çevrilir (anahtarsız, ücretli servis yok).
+# Sayfadaki yazılar burada ücretsiz çevrilir (ücretli servis yok): JB_LIBRE_URL verilmişse kendi sunucumuzdaki
+# LibreTranslate (yazılar dışarı çıkmaz, kota yok), motorun bilmediği dillerde anahtarsız MyMemory.
 # Sonuçlar diske önbelleklenir; aynı yazı bir dil için bir kez çevrilir.
 CEVIRI_KAYIT = os.path.join(VERI, 'ceviri.json')
 CEVIRI = {}
@@ -389,8 +390,34 @@ CEVIRI_IP_SINIR = 240       # bir IP için 10 dakikada istek
 CEVIRI_PENCERE = 600
 
 
+LIBRE_URL = os.environ.get('JB_LIBRE_URL', '').rstrip('/')
+LIBRE_DILLER = {'zaman': 0.0, 'kume': set()}
+
+
 def ceviri_servisi():
-    return 'mymemory'
+    return 'libretranslate' if LIBRE_URL else 'mymemory'
+
+
+def libre_diller():
+    # Motorun yüklediği diller; 10 dakikada bir yenilenir.
+    if time.time() - LIBRE_DILLER['zaman'] > 600 or not LIBRE_DILLER['kume']:
+        try:
+            d = http_json(LIBRE_URL + '/languages', sure=10)
+            LIBRE_DILLER['kume'] = {x.get('code') for x in d if isinstance(x, dict)}
+        except Exception:
+            LIBRE_DILLER['kume'] = set()
+        LIBRE_DILLER['zaman'] = time.time()
+    return LIBRE_DILLER['kume']
+
+
+def libre_kod(k):
+    return {'zh-CN': 'zh-Hans'}.get(k, k.split('-')[0])
+
+
+def cevir_libre(metinler, kaynak, hedef):
+    d = http_json(LIBRE_URL + '/translate', {'q': metinler, 'source': libre_kod(kaynak), 'target': libre_kod(hedef), 'format': 'text'}, sure=120)
+    t = d.get('translatedText')
+    return (t if isinstance(t, list) and len(t) == len(metinler) else [None] * len(metinler)), False
 
 
 def ceviri_yukle():
@@ -484,7 +511,11 @@ def cevir(metinler, kaynak, hedef):
     kota = False
     if eksik:
         try:
-            sonuc, kota = cevir_mymemory(eksik, kaynak, hedef)
+            # Kendi motorumuz bu dili biliyorsa yazılar sunucudan çıkmaz; bilmiyorsa (ör. Özbekçe) ücretsiz MyMemory denenir.
+            if LIBRE_URL and {libre_kod(kaynak), libre_kod(hedef)} <= libre_diller():
+                sonuc, kota = cevir_libre(eksik, kaynak, hedef)
+            else:
+                sonuc, kota = cevir_mymemory(eksik, kaynak, hedef)
         except Exception as e:
             print(f'çeviri hatası: {type(e).__name__}', flush=True)
             sonuc = [None] * len(eksik)

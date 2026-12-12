@@ -105,7 +105,7 @@ tar czf jobbridge-yedek-$(date +%F).tgz -C ~/jobbridge veri
 
 Sağ alttaki dil seçiciyle sayfa seçilen dile çevrilir; **Orijinal** düğmesi Türkçeye döndürür. Seçilen dil ve açık/kapalı durumu tarayıcıda hatırlanır.
 
-- Yalnız ücretsiz servis kullanılır (MyMemory, anahtarsız); ücretli servis yoktur. Ücretsiz servisin günlük kotası düşük, kalitesi değişkendir; güvenilir olmayan sonuçlar uygulanmaz, o yazılar Türkçe kalır.
+- Yalnız ücretsiz servis kullanılır; ücretli servis yoktur. Asıl motor sunucudaki LibreTranslate'tir (`bash deploy/ceviri-motoru.sh kullanici@sunucu` kurar; diller `tr,en,id,tl,ru,az,ar,de`, `JB_LIBRE_DILLER` ile değişir). Yazılar sunucudan çıkmaz, kota yoktur. Motorun bilmediği dillerde (Özbekçe, Türkmence, Kırgızca…) anahtarsız MyMemory denenir. Ücretsiz servisin günlük kotası düşük, kalitesi değişkendir; güvenilir olmayan sonuçlar uygulanmaz, o yazılar Türkçe kalır.
 - Sunucu sürümünde çeviri önce `/api/cevir` üzerinden yapılır ve `JB_VERI/ceviri.json` dosyasında önbelleklenir; sunucunun kotası dolarsa tarayıcı ücretsiz servise kendisi sorar.
 - Modül: `ceviri/UniversalTranslator.js` (UMD; web, React/Vue, Electron/Tauri, WebView ve eklentilerde kullanılabilir). Değiştirdikten sonra `python ceviri/gom.py` ile `index.html` içine yeniden gömün.
 - Gizlilik: yalnız sayfanın kendi kodunda geçen yazılar (düğme, başlık, açıklama) çevrilir. Kayıtlardaki ad, firma, kullanıcı adı ile TC, telefon, IBAN ve e-posta gibi yazılar çeviri servisine gönderilmez.

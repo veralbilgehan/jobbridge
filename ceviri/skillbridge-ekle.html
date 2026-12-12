@@ -1,0 +1,23 @@
+<!--
+  skillbridge.com.tr için çeviri modülü.
+  index.html içinde, </body> etiketinin hemen üstündeki Google Translate bölümünün
+  (<style> #google_translate_element … </style>, <div id="google_translate_element">,
+  googleTranslateElementInit betiği ve translate.google.com/translate_a/element.js satırı) yerine koyun.
+
+  Çeviri bigsafer sunucusundaki ücretsiz motorla yapılır (jobbridge ile ortak; yazılar sunucudan çıkmaz).
+  Sağ alt köşede dil seçici ve "Çevir / Orijinal" düğmesi çıkar; seçim tarayıcıda hatırlanır.
+  TC, telefon, IBAN, e-posta gibi yazılar hiç gönderilmez. Bir bölüm çevrilmesin isterseniz
+  o öğeye translate="no" ekleyin.
+-->
+<script src="https://jobbridge.bigsafer-helpdesk.com/ceviri.js"></script>
+<script>
+  window.cevirici = new UniversalTranslator({
+    servis: 'sunucu',
+    backendUrl: 'https://jobbridge.bigsafer-helpdesk.com/api/cevir',
+    basliklar: { 'X-JB': '1' },
+    kaynakDil: 'TR',
+    varsayilanDil: 'EN',
+    renk: '#615fff',          // SkillBridge mor
+    yedekUcretsiz: false      // motor bilmediği dilde tarayıcıdan dış servise gitmesin
+  }).baslat();
+</script>

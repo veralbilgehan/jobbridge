@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlencode, urlparse
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
@@ -452,15 +453,29 @@ def mymemory_sec(d):
     return None
 
 
+MYMEMORY_BEKLE = [0.0]       # 429 / kota sonrası bu zamana kadar MyMemory'ye gidilmez
+
+
 def cevir_mymemory(metinler, kaynak, hedef):
     kota = [False]
+    if time.time() < MYMEMORY_BEKLE[0]:
+        return [None] * len(metinler), True
 
     def bir(m):
+        if time.time() < MYMEMORY_BEKLE[0]:
+            kota[0] = True
+            return None
         try:
             d = http_json('https://api.mymemory.translated.net/get?' + urlencode({'q': m, 'langpair': f'{kaynak}|{hedef}'}), sure=15)
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                MYMEMORY_BEKLE[0] = time.time() + 600
+                kota[0] = True
+            return None
         except Exception:
             return None
         if d.get('quotaFinished'):
+            MYMEMORY_BEKLE[0] = time.time() + 3600
             kota[0] = True
             return None
         return mymemory_sec(d) or ''   # '' = servis yanıt verdi ama güvenilir çeviri yok; yeniden sorulmaz

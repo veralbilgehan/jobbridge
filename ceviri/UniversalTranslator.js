@@ -263,6 +263,7 @@
     var self = this, liste = Array.from(this.bekleyen), dil = this.seciliDil.iso, no = ++this.islem;
     this.bekleyen.clear();
     if (!liste.length || !this.aktifMi) return Promise.resolve();
+    if (Date.now() < (this._bekle || 0)) return Promise.resolve(); // kota doldu: bir süre yeniden sorma
     this._yukleniyor(true);
     var harita = this._harita(), hataVar = false, kota = false;
     var paketler = bol(liste, this.ayarlar.paketBoyutu);
@@ -280,7 +281,7 @@
     return sira.then(function () {
       self._kaydet();
       if (no === self.islem) self._yukleniyor(false);
-      if (kota) self._bildir(self.ayarlar.metinler.kota);
+      if (kota) { self._bekle = Date.now() + 5 * 60 * 1000; self._bildir(self.ayarlar.metinler.kota); }
       else if (hataVar) self._bildir(self.ayarlar.metinler.hata);
     });
   };

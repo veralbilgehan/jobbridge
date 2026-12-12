@@ -100,3 +100,12 @@ tar czf jobbridge-yedek-$(date +%F).tgz -C ~/jobbridge veri
 
 - Sunucunun kendisi HTTP konuşur. İnternete yalnız HTTPS'li bir vekil üzerinden açın: Cloudflare Tunnel (yukarıda) ya da `deploy/nginx-jobbridge.conf`.
 - Gerçek kişisel veri (pasaport, kimlik numarası, adres) girmeden önce HTTPS, yedek ve şifre değişikliklerini tamamlayın.
+
+## Sayfa çevirisi (sağ alt köşe)
+
+Sağ alttaki dil seçiciyle sayfa seçilen dile çevrilir; **Orijinal** düğmesi Türkçeye döndürür. Seçilen dil ve açık/kapalı durumu tarayıcıda hatırlanır.
+
+- Modül: `ceviri/UniversalTranslator.js` (UMD; web, React/Vue, Electron/Tauri, WebView ve eklentilerde kullanılabilir). Değiştirdikten sonra `python ceviri/gom.py` ile `index.html` içine yeniden gömün.
+- Sunucu sürümünde çeviri `/api/cevir` üzerinden yapılır; anahtar sayfaya gitmez, sonuçlar `JB_VERI/ceviri.json` dosyasında önbelleklenir.
+- Servis seçimi: `JB_DEEPL_KEY` varsa DeepL, `JB_GEMINI_KEY` varsa Gemini (`JB_GEMINI_MODEL`, varsayılan `gemini-2.5-flash`), ikisi de yoksa anahtarsız MyMemory (günlük kotası düşük, kalitesi değişken). `JB_CEVIRI_SERVIS=mymemory|deepl|gemini` ile zorlanabilir.
+- Gizlilik: yalnız sayfanın kendi kodunda geçen yazılar (düğme, başlık, açıklama) çevrilir. Kayıtlardaki ad, firma, kullanıcı adı ile TC, telefon, IBAN ve e-posta gibi yazılar çeviri servisine gönderilmez.

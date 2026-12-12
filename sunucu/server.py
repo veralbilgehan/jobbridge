@@ -20,7 +20,9 @@ import time
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import quote, unquote, urlparse
+from urllib.parse import quote, unquote, urlencode, urlparse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 KOK = os.path.dirname(os.path.abspath(__file__))
 SAYFA = os.path.join(KOK, '..', 'index.html')
@@ -369,6 +371,154 @@ def tur_dogru(tur, bas):
 
 
 # ---------- HTTP ----------
+
+# ----- çeviri vekili (/api/cevir) -----
+# Sayfadaki yazılar burada çevrilir; anahtar sayfaya hiç gitmez. Sonuçlar diske önbelleklenir,
+# aynı yazı bir dil için bir kez çevrilir. Servis ortam değişkenleriyle seçilir:
+#   JB_DEEPL_KEY varsa DeepL, JB_GEMINI_KEY varsa Gemini, ikisi de yoksa MyMemory (anahtarsız, kotası düşük).
+#   JB_CEVIRI_SERVIS=mymemory|deepl|gemini ile zorlanabilir.
+CEVIRI_KAYIT = os.path.join(VERI, 'ceviri.json')
+CEVIRI = {}
+CEVIRI_IP = {}
+ceviri_kilit = threading.Lock()
+ceviri_kayit_zaman = [0.0]
+DIL_RE = re.compile(r'^[a-z]{2,3}(-[A-Za-z]{2,4})?$')
+CEVIRI_EN_COK = 60          # bir istekte en çok yazı
+CEVIRI_YAZI_SINIR = 500     # bir yazının en çok uzunluğu
+CEVIRI_TOPLAM_SINIR = 12000
+CEVIRI_IP_SINIR = 240       # bir IP için 10 dakikada istek
+CEVIRI_PENCERE = 600
+
+
+def ceviri_servisi():
+    s = os.environ.get('JB_CEVIRI_SERVIS', '').strip().lower()
+    if s in ('mymemory', 'deepl', 'gemini'):
+        return s
+    if os.environ.get('JB_DEEPL_KEY'):
+        return 'deepl'
+    if os.environ.get('JB_GEMINI_KEY'):
+        return 'gemini'
+    return 'mymemory'
+
+
+def ceviri_yukle():
+    try:
+        with open(CEVIRI_KAYIT, encoding='utf-8') as f:
+            d = json.load(f)
+        if isinstance(d, dict):
+            CEVIRI.update({k: v for k, v in d.items() if isinstance(v, dict)})
+    except (OSError, ValueError):
+        pass
+
+
+def ceviri_kaydet(zorla=False):
+    simdi = time.time()
+    with ceviri_kilit:
+        if not zorla and simdi - ceviri_kayit_zaman[0] < 5:
+            return
+        ceviri_kayit_zaman[0] = simdi
+        veri = json.dumps(CEVIRI, ensure_ascii=False)
+    try:
+        os.makedirs(VERI, exist_ok=True)
+        tmp = CEVIRI_KAYIT + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            f.write(veri)
+        os.replace(tmp, CEVIRI_KAYIT)
+    except OSError:
+        pass
+
+
+def http_json(url, govde=None, basliklar=None, sure=20):
+    veri = json.dumps(govde).encode() if govde is not None else None
+    b = {'User-Agent': 'jobbridge-ceviri/1.0', 'Accept': 'application/json'}
+    if veri is not None:
+        b['Content-Type'] = 'application/json'
+    b.update(basliklar or {})
+    with urllib.request.urlopen(urllib.request.Request(url, data=veri, headers=b), timeout=sure) as r:
+        return json.loads(r.read().decode('utf-8'))
+
+
+def mymemory_sec(d):
+    m = d.get('matches') or []
+    for x in m:
+        if 'machine translation' in str(x.get('reference') or '').lower():
+            return x.get('translation')
+    for x in m:
+        try:
+            if float(x.get('quality') or 0) >= 60:
+                return x.get('translation')
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
+def cevir_mymemory(metinler, kaynak, hedef):
+    kota = [False]
+
+    def bir(m):
+        try:
+            d = http_json('https://api.mymemory.translated.net/get?' + urlencode({'q': m, 'langpair': f'{kaynak}|{hedef}'}), sure=15)
+        except Exception:
+            return None
+        if d.get('quotaFinished'):
+            kota[0] = True
+            return None
+        return mymemory_sec(d) or ''   # '' = servis yanıt verdi ama güvenilir çeviri yok; yeniden sorulmaz
+
+    with ThreadPoolExecutor(max_workers=6) as h:
+        sonuc = list(h.map(bir, metinler))
+    return sonuc, kota[0]
+
+
+DEEPL_HEDEF = {'en': 'EN-GB', 'pt': 'PT-PT', 'zh-CN': 'ZH-HANS', 'zh': 'ZH-HANS'}
+
+
+def cevir_deepl(metinler, kaynak, hedef):
+    anahtar = os.environ.get('JB_DEEPL_KEY', '')
+    kok = 'https://api-free.deepl.com' if anahtar.endswith(':fx') else 'https://api.deepl.com'
+    d = http_json(kok + '/v2/translate', {'text': metinler, 'source_lang': kaynak.split('-')[0].upper(),
+                                         'target_lang': DEEPL_HEDEF.get(hedef, hedef.upper())},
+                  {'Authorization': 'DeepL-Auth-Key ' + anahtar}, sure=30)
+    t = [x.get('text') for x in d.get('translations') or []]
+    return (t if len(t) == len(metinler) else [None] * len(metinler)), False
+
+
+def cevir_gemini(metinler, kaynak, hedef):
+    model = os.environ.get('JB_GEMINI_MODEL', 'gemini-2.5-flash')
+    url = ('https://generativelanguage.googleapis.com/v1beta/models/' + quote(model, safe='') +
+           ':generateContent?key=' + quote(os.environ.get('JB_GEMINI_KEY', ''), safe=''))
+    istem = (f'Translate each string in this JSON array from language code "{kaynak}" to language code "{hedef}". '
+             'They are user-interface texts of a worker-transfer web application. Keep numbers, names and punctuation. '
+             'Return ONLY a JSON array of the same length and order.\n\n' + json.dumps(metinler, ensure_ascii=False))
+    d = http_json(url, {'contents': [{'parts': [{'text': istem}]}],
+                        'generationConfig': {'responseMimeType': 'application/json', 'temperature': 0}}, sure=60)
+    j = json.loads(d['candidates'][0]['content']['parts'][0]['text'])
+    ok = isinstance(j, list) and len(j) == len(metinler)
+    return ([str(x) if x is not None else None for x in j] if ok else [None] * len(metinler)), False
+
+
+def cevir(metinler, kaynak, hedef):
+    anahtar = f'{kaynak}|{hedef}'
+    with ceviri_kilit:
+        harita = CEVIRI.setdefault(anahtar, {})
+        eksik = list(dict.fromkeys(m for m in metinler if m not in harita))
+    kota = False
+    if eksik:
+        servis = ceviri_servisi()
+        f = {'deepl': cevir_deepl, 'gemini': cevir_gemini}.get(servis, cevir_mymemory)
+        try:
+            sonuc, kota = f(eksik, kaynak, hedef)
+        except Exception as e:
+            print(f'çeviri hatası ({servis}): {type(e).__name__}', flush=True)
+            sonuc = [None] * len(eksik)
+        with ceviri_kilit:
+            for m, c in zip(eksik, sonuc):
+                if isinstance(c, str):
+                    harita[m] = c.strip()
+        ceviri_kaydet()
+    with ceviri_kilit:
+        return [harita.get(m) for m in metinler], kota
+
 class Isleyici(BaseHTTPRequestHandler):
     server_version = 'jobbridge'
     sys_version = ''
@@ -543,6 +693,8 @@ class Isleyici(BaseHTTPRequestHandler):
             return self.hata(413 if yol == '/api/dosya' else 400, 'gecersiz')
         if yol == '/api/giris':
             return self.giris(d)
+        if yol == '/api/cevir':
+            return self.cevir(d)
         if yol == '/api/cikis':
             j = self.jeton()
             with kilit:
@@ -562,6 +714,26 @@ class Isleyici(BaseHTTPRequestHandler):
                 return self.hata(401 if s == 'giris' else 403 if s in ('yetki', 'eski_sifre') else 400, s)
             degisti()
         self.gonder(200, {'tamam': True})
+
+    def cevir(self, d):
+        ip, now = self.ip(), time.time()
+        with ceviri_kilit:
+            L = [t for t in CEVIRI_IP.get(ip, []) if now - t < CEVIRI_PENCERE]
+            if len(L) >= CEVIRI_IP_SINIR:
+                CEVIRI_IP[ip] = L
+                return self.hata(429, 'cok_deneme')
+            L.append(now)
+            CEVIRI_IP[ip] = L
+        M, kaynak, hedef = d.get('metinler'), str(d.get('kaynak') or 'tr'), str(d.get('hedef') or '')
+        if (not isinstance(M, list) or not M or len(M) > CEVIRI_EN_COK or not DIL_RE.match(kaynak) or not DIL_RE.match(hedef)
+                or not all(isinstance(m, str) and 0 < len(m) <= CEVIRI_YAZI_SINIR for m in M)
+                or sum(len(m) for m in M) > CEVIRI_TOPLAM_SINIR):
+            return self.hata(400, 'gecersiz')
+        M = [m.strip() for m in M]
+        if kaynak == hedef:
+            return self.gonder(200, {'ceviriler': M, 'kota': False})
+        c, kota = cevir(M, kaynak, hedef)
+        self.gonder(200, {'ceviriler': c, 'kota': kota, 'servis': ceviri_servisi()})
 
     def giris(self, d):
         ip, now = self.ip(), time.time()
@@ -630,6 +802,8 @@ def main():
     except Exception:
         pass
     yukle()
+    ceviri_yukle()
+    print(f'çeviri servisi: {ceviri_servisi()}', flush=True)
     sunucu = ThreadingHTTPServer(('0.0.0.0', PORT), Isleyici)
     sunucu.daemon_threads = True
     print(f'jobbridge sunucusu {PORT} kapısında', flush=True)

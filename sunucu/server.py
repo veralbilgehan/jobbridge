@@ -33,6 +33,9 @@ CEVIRI_MODUL = os.path.join(KOK, '..', 'ceviri', 'UniversalTranslator.js')
 CEVIRI_KOKENLER = {k.strip().rstrip('/') for k in os.environ.get('JB_CEVIRI_KOKENLER', 'https://skillbridge.com.tr,https://www.skillbridge.com.tr').split(',') if k.strip()}
 VERI = os.environ.get('JB_VERI', '/veri')
 PORT = int(os.environ.get('JB_PORT', '8080'))
+# Önündeki vekil: 'yerel' (aynı makinede cloudflared / nginx) ya da 'cloudrun' (Google Cloud Run'ın ön ucu).
+# Cloud Run'da istekler Google'ın iç adresinden gelir; istemci IP'si X-Forwarded-For'un son öğesidir.
+VEKIL = os.environ.get('JB_VEKIL', 'yerel').strip().lower()
 DOSYA_KLASOR = os.path.join(VERI, 'dosyalar')
 KAYIT = os.path.join(VERI, 'veri.json')
 
@@ -601,10 +604,17 @@ class Isleyici(BaseHTTPRequestHandler):
 
     def vekil(self):
         # Yalnız aynı makinedeki ters vekilden (cloudflared, nginx) gelen istekte vekil başlıklarına güvenilir.
+        # Cloud Run'a doğrudan erişilemez; her istek Google'ın ön ucundan geçer.
+        if VEKIL == 'cloudrun':
+            return True
         a = self.client_address[0]
         return a.startswith('127.') or a == '::1' or a.startswith('172.') or a.startswith('192.168.')
 
     def ip(self):
+        if VEKIL == 'cloudrun':
+            # Google istemci IP'sini sona ekler; baştaki öğeleri istemci kendisi uydurabilir.
+            g = (self.headers.get('X-Forwarded-For') or '').split(',')[-1].strip()
+            return g or self.client_address[0]
         if self.vekil():
             g = (self.headers.get('CF-Connecting-IP') or self.headers.get('X-Forwarded-For') or '').split(',')[0].strip()
             if g:

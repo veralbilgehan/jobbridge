@@ -72,6 +72,28 @@ Betik son commit'ten `dist/jobbridge-<sürüm>.tar.gz` paketini çıkarır, sunu
 
 `bigsafer-server` üzerinde böyle çalışıyor: kayıtlar `~/jobbridge/veri`, kapı 8095.
 
+### Google Cloud Run
+
+[Google Cloud Shell](https://shell.cloud.google.com)'de depoyu açıp tek komutla kurulur ve güncellenir:
+
+```bash
+git clone https://github.com/veralbilgehan/jobbridge && cd jobbridge
+./deploy/cloudrun.sh PROJE_KIMLIGI europe-west3
+```
+
+Betik şunları yapar:
+
+1. Gerekli API'leri açar.
+2. Kayıtlar için `PROJE_KIMLIGI-jobbridge-veri` adlı özel bir Cloud Storage kovası açar ve kapsayıcıya `/veri` olarak bağlar.
+3. Görüntüyü Cloud Build ile `Dockerfile`'dan kurar ve `jobbridge` servisini yayınlar.
+4. Sonunda yayın adresini ve ilk Türkiye hesabının şifresini yazar.
+
+- **En çok 1 örnek:** Oturumlar ve canlı güncelleme bellekte tutulduğu için servis en çok 1 örnekle çalışır.
+- **Oturum düşmesi:** Ziyaretçi yokken örnek kapanır, açık oturumlar düşer ve yeniden giriş gerekir. Bunu önlemek için `JB_MIN=1 ./deploy/cloudrun.sh …` ile bir örnek hep açık tutulur; bunun aylık bir ücreti vardır.
+- **`JB_VEKIL=cloudrun`:** Betik bu değişkeni ayarlar. Hatalı giriş sınırı, Cloud Run ön ucunun verdiği istemci IP'sine göre uygulanır ve oturum çerezi `Secure` olur. Bu ayarı Cloud Run dışında kullanmayın, çünkü orada `X-Forwarded-For` uydurulabilir.
+- **LibreTranslate:** Cloud Run'da kurulu değildir. Sayfa çevirisi MyMemory'ye düşer.
+- **Yedek:** `gcloud storage cp -r gs://PROJE_KIMLIGI-jobbridge-veri ./yedek`
+
 ### İnternetten erişim (Cloudflare Tunnel)
 
 Yayın adresi: **https://jobbridge.bigsafer-helpdesk.com**. Sunucuda `~/jobbridge/cloudflared/` altında ayrı bir tünel (`cloudflared-jobbridge` kapsayıcısı) `localhost:8095`'e bağlanır; modemde kapı açılmaz, HTTPS'i Cloudflare sağlar.

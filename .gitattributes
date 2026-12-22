@@ -1,0 +1,4 @@
+# Betikler Linux'ta çalışır; Windows'ta da LF satır sonuyla kalmalı.
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.py text eol=lf

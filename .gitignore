@@ -5,3 +5,11 @@ Thumbs.db
 node_modules/
 dist/
 veri/
+yedek/
+__pycache__/
+*.pyc
+*.db
+*.db-wal
+*.db-shm
+oturumlar.json
+.claude/settings.local.json

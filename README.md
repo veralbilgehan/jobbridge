@@ -89,7 +89,8 @@ Betik şunları yapar:
 4. Sonunda yayın adresini ve ilk Türkiye hesabının şifresini yazar.
 
 - **En çok 1 örnek:** Oturumlar ve canlı güncelleme bellekte tutulduğu için servis en çok 1 örnekle çalışır.
-- **Oturum düşmesi:** Ziyaretçi yokken örnek kapanır, açık oturumlar düşer ve yeniden giriş gerekir. Bunu önlemek için `JB_MIN=1 ./deploy/cloudrun.sh …` ile bir örnek hep açık tutulur; bunun aylık bir ücreti vardır.
+- **Hep açık örnek:** Varsayılan olarak bir örnek hep açık kalır, böylece oturumlar düşmez; bunun aylık bir ücreti vardır. Ücreti düşürmek için `JB_MIN=0 ./deploy/cloudrun.sh …` kullanılır; o zaman ziyaretçi yokken örnek kapanır ve açık oturumlar düşer.
+- **Eşzamanlı bağlantı:** Her açık sayfa canlı güncelleme için bir bağlantı tuttuğundan örnek başına 1000 bağlantıya izin verilir.
 - **`JB_VEKIL=cloudrun`:** Betik bu değişkeni ayarlar. Hatalı giriş sınırı, Cloud Run ön ucunun verdiği istemci IP'sine göre uygulanır ve oturum çerezi `Secure` olur. Bu ayarı Cloud Run dışında kullanmayın, çünkü orada `X-Forwarded-For` uydurulabilir.
 - **LibreTranslate:** Cloud Run'da kurulu değildir. Sayfa çevirisi MyMemory'ye düşer.
 - **Yedek:** `gcloud storage cp -r gs://PROJE_KIMLIGI-jobbridge-veri ./yedek`

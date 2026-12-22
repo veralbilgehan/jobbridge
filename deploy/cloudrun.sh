@@ -2,7 +2,7 @@
 # jobbridge'i Google Cloud Run'a kurar ya da günceller. Google Cloud Shell'de (gcloud girişli) çalıştırın.
 # Kullanım: ./deploy/cloudrun.sh PROJE_KIMLIGI [bölge]
 #   ör.   ./deploy/cloudrun.sh jobbridge-123456 europe-west3
-# Ortam: JB_MIN=1 → bir örnek hep açık kalır (oturumlar düşmez, aylık ücreti vardır; varsayılan 0).
+# Ortam: JB_MIN=0 → ziyaretçi yokken örnek kapanır (ücret düşer, oturumlar düşer; varsayılan 1).
 #
 # Neden böyle:
 # - Kayıtlar (veri.json, dosyalar/) Cloud Storage kovasında durur; kapsayıcıya /veri olarak bağlanır.
@@ -38,7 +38,7 @@ gcloud run deploy "$SERVIS" --source . --region "$BOLGE" --quiet \
   --add-volume "name=veri,type=cloud-storage,bucket=$KOVA,mount-options=uid=1000;gid=1000" \
   --add-volume-mount "volume=veri,mount-path=/veri" \
   --set-env-vars "JB_VEKIL=cloudrun" \
-  --min-instances "${JB_MIN:-0}" --max-instances 1 --concurrency 80 \
+  --min-instances "${JB_MIN:-1}" --max-instances 1 --concurrency 1000 \
   --cpu 1 --memory 512Mi --timeout 3600
 
 URL="$(gcloud run services describe "$SERVIS" --region "$BOLGE" --format 'value(status.url)')"

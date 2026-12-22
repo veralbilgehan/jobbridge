@@ -8,7 +8,9 @@ Ortam değişkenleri:
   JB_VERI  kayıtların ve dosyaların klasörü (varsayılan /veri)
   JB_PORT  dinlenecek kapı (varsayılan 8080)
   JB_TOHUM 'bos' ise örnek veri yüklenmez ve herkesçe bilinen örnek şifreler geçici sayılır (canlı kullanım)
-  JB_VEKIL başka makinedeki ters vekilin adresi ya da ağı (virgülle); aynı makinedeki vekil kendiliğinden tanınır
+  JB_VEKIL başka makinedeki ters vekilin adresi ya da ağı (virgülle); aynı makinedeki vekil kendiliğinden tanınır.
+           'cloudrun': Google Cloud Run'ın ön ucu (kapsayıcıya ondan başka yoldan ulaşılamaz)
+  JB_KAYIT veritabanı dosyası (varsayılan JB_VERI/veri.db); Cloud Run'da kapsayıcının kendi diskindedir
 
 Komutlar (JB_VERI klasörü üzerinde çalışır):
   python server.py --yedekle                 hemen bir yedek alır (sunucu açıkken de çalışır)
@@ -52,7 +54,7 @@ PORT = int(os.environ.get('JB_PORT', '8080'))
 DOSYA_KLASOR = os.path.join(VERI, 'dosyalar')
 SILINEN_KLASOR = os.path.join(DOSYA_KLASOR, 'silinen')   # silinen dosyalar yedeklerle aynı süre burada bekler
 YEDEK_KLASOR = os.path.join(VERI, 'yedekler')
-KAYIT = os.path.join(VERI, 'veri.db')
+KAYIT = os.environ.get('JB_KAYIT') or os.path.join(VERI, 'veri.db')
 ESKI_KAYIT = os.path.join(VERI, 'veri.json')               # önceki sürümlerin kaydı; ilk açılışta veri.db'ye aktarılır
 DEMO = os.environ.get('JB_TOHUM', 'ornek') != 'bos'
 ORNEK_SIFRE = 'Demo2026!'
@@ -105,9 +107,16 @@ def docker_gecidi():
     return None
 
 
+VEKIL_AYAR = [a.strip() for a in os.environ.get('JB_VEKIL', '').split(',') if a.strip()]
+# Cloud Run'da her istek Google'ın ön ucundan gelir; istemcinin adresi X-Forwarded-For'un son öğesidir.
+CLOUDRUN = 'cloudrun' in [a.lower() for a in VEKIL_AYAR]
+
+
 def vekil_aglari():
-    L = ['127.0.0.0/8', '::1/128', docker_gecidi(), *os.environ.get('JB_VEKIL', '').split(',')]
-    return [ipaddress.ip_network(a.strip(), strict=False) for a in L if a and a.strip()]
+    if CLOUDRUN:
+        return [ipaddress.ip_network('0.0.0.0/0'), ipaddress.ip_network('::/0')]
+    L = ['127.0.0.0/8', '::1/128', docker_gecidi(), *VEKIL_AYAR]
+    return [ipaddress.ip_network(a, strict=False) for a in L if a]
 
 
 VEKILLER = vekil_aglari()
@@ -274,7 +283,7 @@ def geri_yukle(ad):
         damga = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')
         for son in ('', '-wal', '-shm'):
             if os.path.exists(KAYIT + son):
-                os.replace(KAYIT + son, os.path.join(YEDEK_KLASOR, f'geri-yuklemeden-once-{damga}.db{son}'))
+                shutil.move(KAYIT + son, os.path.join(YEDEK_KLASOR, f'geri-yuklemeden-once-{damga}.db{son}'))
     shutil.copyfile(yol, KAYIT)
     try:
         os.remove(OTURUM_KAYIT)
@@ -1029,7 +1038,9 @@ class Isleyici(BaseHTTPRequestHandler):
     def ip(self):
         if self.vekil():
             # X-Forwarded-For'un son adresini vekil ekler; öncekileri ziyaretçi uydurabilir.
-            g = self.headers.get('CF-Connecting-IP') or (self.headers.get('X-Forwarded-For') or '').split(',')[-1]
+            # Cloud Run'da Cloudflare yoktur; CF-Connecting-IP'yi ziyaretçi uydurabilir.
+            cf = None if CLOUDRUN else self.headers.get('CF-Connecting-IP')
+            g = cf or (self.headers.get('X-Forwarded-For') or '').split(',')[-1]
             try:
                 return str(ipaddress.ip_address(g.strip()))
             except ValueError:

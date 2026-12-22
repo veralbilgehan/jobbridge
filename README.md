@@ -88,6 +88,30 @@ Betik bu klasördeki dosyaları paketler (git gerekmez; **çalışma klasöründ
 
 `bigsafer-server` üzerinde böyle çalışıyor: kayıtlar `~/jobbridge/veri`, kapı 8095.
 
+### Google Cloud Run
+
+[Google Cloud Shell](https://shell.cloud.google.com)'de depoyu açıp tek komutla kurulur ve güncellenir:
+
+```bash
+git clone https://github.com/veralbilgehan/jobbridge && cd jobbridge
+./deploy/cloudrun.sh PROJE_KIMLIGI europe-west3
+```
+
+Betik şunları yapar:
+
+1. Gerekli API'leri açar ve `PROJE_KIMLIGI-jobbridge-veri` adlı özel bir Cloud Storage kovası açar.
+2. Görüntüyü Cloud Build ile `cloudrun/Dockerfile`'dan kurar ve `jobbridge` servisini yayınlar.
+3. Sonunda yayın adresini ve (ilk kurulumda) Türkiye hesabının şifresini yazar.
+
+Nasıl çalışır:
+
+- **Veritabanı:** SQLite kapsayıcının kendi diskinde (`JB_KAYIT=/yerel/veri.db`) çalışır. Kova bağlantısı dosya kilitlemeyi desteklemediği için veritabanı kovada tutulmaz. [Litestream](https://litestream.io) her değişikliği saniyeler içinde kovadaki `litestream/` klasörüne kopyalar. Kapsayıcı açılırken veritabanı oradan geri yüklenir; kovada kopya varken geri yükleme başarısız olursa kapsayıcı açılmaz, böylece boş kayıtla açılıp eski kaydın üzerine yazmaz.
+- **Dosyalar, oturumlar, günlük yedekler:** Kovada durur, kapsayıcıya `/veri` olarak bağlanır. Önceki sürümün `veri.json`'u kovadaysa ilk açılışta veritabanına aktarılır.
+- **Tek örnek:** Veritabanına tek kopya yazmalı; servis en çok 1 örnekle çalışır. Varsayılan olarak bu örnek hep açık kalır, bunun aylık bir ücreti vardır. `JB_MIN=0 ./deploy/cloudrun.sh …` ile ziyaretçi yokken kapanır.
+- **`JB_VEKIL=cloudrun`:** Hatalı giriş sınırı, Cloud Run ön ucunun `X-Forwarded-For`'a eklediği istemci adresine göre uygulanır ve oturum çerezi `Secure` olur. Bu ayarı Cloud Run dışında kullanmayın.
+- **Bilinen sınırlar:** Kapsayıcı aniden çökerse son birkaç saniyelik değişiklik kaybolabilir. Yeni sürüm yayınlanırken eski ve yeni kopya birkaç saniye birlikte çalışır; o arada yapılan bir kayıt kaybolabilir, güncellemeyi az kullanılan saatlerde yapın. LibreTranslate kurulu değildir, sayfa çevirisi MyMemory'ye düşer.
+- **Veritabanını indirmek:** `litestream restore -o veri.db gcs://PROJE_KIMLIGI-jobbridge-veri/litestream/veri.db`
+
 ### İnternetten erişim (Cloudflare Tunnel)
 
 Yayın adresi: **https://jobbridge.bigsafer-helpdesk.com**. Sunucuda `~/jobbridge/cloudflared/` altında ayrı bir tünel (`cloudflared-jobbridge` kapsayıcısı) `localhost:8095`'e bağlanır; modemde kapı açılmaz, HTTPS'i Cloudflare sağlar.

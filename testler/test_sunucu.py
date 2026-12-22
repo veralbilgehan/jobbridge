@@ -379,6 +379,12 @@ class VekilTanima(unittest.TestCase):
         self.assertEqual(self.sor('10.0.0.5', b, '10.0.0.0/24'), '9.9.9.9')
         self.assertEqual(self.sor('127.0.0.1', {'CF-Connecting-IP': 'uydurma'}), '127.0.0.1')
 
+    def test_cloud_run_on_ucu(self):
+        # Cloud Run'da her istek Google'ın ön ucundan gelir; CF-Connecting-IP'yi ziyaretçi uydurabilir.
+        self.assertEqual(self.sor('169.254.1.1', {'X-Forwarded-For': '6.6.6.6, 9.9.9.9'}, 'cloudrun'), '9.9.9.9')
+        self.assertEqual(self.sor('169.254.1.1', {'CF-Connecting-IP': '7.7.7.7', 'X-Forwarded-For': '9.9.9.9'}, 'cloudrun'), '9.9.9.9')
+        self.assertEqual(self.sor('169.254.1.1', {}, 'cloudrun'), '169.254.1.1')
+
 
     def test_docker_ag_gecidi_okunur(self):
         kod = ("import sys, io, builtins, os.path; sys.path.insert(0, sys.argv[1]); import server as s\n"
@@ -388,6 +394,20 @@ class VekilTanima(unittest.TestCase):
         c = subprocess.run([sys.executable, '-c', kod, os.path.dirname(SUNUCU)], check=True, capture_output=True, text=True,
                            env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1'))
         self.assertEqual(c.stdout.strip(), '172.17.0.1')
+
+
+class AyriVeritabani(Temel):
+    """Cloud Run: veritabanı JB_KAYIT ile kapsayıcının kendi diskinde, dosyalar JB_VERI'de."""
+    def setUp(self):
+        self.vt = tempfile.TemporaryDirectory()
+        self.addCleanup(self.vt.cleanup)
+        self.ORTAM = {'JB_KAYIT': os.path.join(self.vt.name, 'veri.db')}
+        super().setUp()
+
+    def test_kayit_ayri_klasore_yazilir(self):
+        self.giris()
+        self.assertTrue(os.path.exists(os.path.join(self.vt.name, 'veri.db')))
+        self.assertFalse(os.path.exists(os.path.join(self.klasor.name, 'veri.db')))
 
 
 class Canli(Temel):

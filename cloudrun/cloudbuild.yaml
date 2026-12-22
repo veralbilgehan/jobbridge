@@ -1,0 +1,7 @@
+# deploy/cloudrun.sh kullanır: cloudrun/Dockerfile'dan görüntüyü kurar.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ['build', '-f', 'cloudrun/Dockerfile', '-t', '${_GORUNTU}', '.']
+images: ['${_GORUNTU}']
+options:
+  logging: CLOUD_LOGGING_ONLY

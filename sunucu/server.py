@@ -258,12 +258,23 @@ def yedekle():
     os.makedirs(YEDEK_KLASOR, exist_ok=True)
     ad = 'veri-' + datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S') + '.db'
     yol = os.path.join(YEDEK_KLASOR, ad)
-    with closing(sqlite3.connect(KAYIT, timeout=20)) as k, closing(sqlite3.connect(yol + '.tmp')) as h:
-        k.backup(h)
-        h.execute('PRAGMA journal_mode=DELETE')
-        if h.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
-            raise sqlite3.DatabaseError('yedek bozuk')
-        n = h.execute('SELECT COUNT(*) FROM kayit').fetchone()[0]
+    # Kopya önce veritabanının yanında hazırlanır, sonra yedek klasörüne bir seferde yazılır: yedek klasörü
+    # Cloud Storage bağlantısı olabilir ve SQLite'ın dağınık yazmalarını (günlük dosyası) kaldırmaz.
+    hazir = KAYIT + '.yedek-tmp'
+    try:
+        with closing(sqlite3.connect(KAYIT, timeout=20)) as k, closing(sqlite3.connect(hazir)) as h:
+            k.backup(h)
+            h.execute('PRAGMA journal_mode=DELETE')
+            if h.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
+                raise sqlite3.DatabaseError('yedek bozuk')
+            n = h.execute('SELECT COUNT(*) FROM kayit').fetchone()[0]
+        shutil.copyfile(hazir, yol + '.tmp')
+    finally:
+        for son in ('', '-journal'):
+            try:
+                os.remove(hazir + son)
+            except FileNotFoundError:
+                pass
     os.replace(yol + '.tmp', yol)
     for f in yedek_listesi()[:-YEDEK_GUN]:
         os.remove(os.path.join(YEDEK_KLASOR, f))

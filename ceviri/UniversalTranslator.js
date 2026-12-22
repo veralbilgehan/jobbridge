@@ -67,6 +67,10 @@
   // Kısa kodlar (TR, ID, PDF, CV) çevrilmez.
   var KOD = /^[A-Z0-9]{1,4}$/;
 
+  // Bazı servisler kesme işaretini &#39; olarak döndürür (metin düğümüne yazıldığından güvenlidir).
+  var VARLIK = { '&#39;': "'", '&#039;': "'", '&quot;': '"', '&lt;': '<', '&gt;': '>', '&amp;': '&' };
+  function varlikCoz(t) { return t.replace(/&(#0?39|quot|lt|gt|amp);/g, function (m) { return VARLIK[m]; }); }
+
   function oku(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
   function yaz(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   function bol(dizi, n) { var r = []; for (var i = 0; i < dizi.length; i += n) r.push(dizi.slice(i, i + n)); return r; }
@@ -83,6 +87,7 @@
       varsayilanDil: (kayitli || s.varsayilanDil || 'EN').toUpperCase(),
       kip: s.kip || 'yerinde',
       panelGoster: s.panelGoster !== false,
+      kucuk: s.kucuk === true,   // true: panel yalnız küre düğmesi olarak durur, tıklanınca açılır
       durumuHatirla: s.durumuHatirla !== false,
       paketBoyutu: s.paketBoyutu || 40,
       seciciler: s.seciciler || 'p, h1, h2, h3, h4, li, blockquote',
@@ -92,7 +97,11 @@
       metinler: Object.assign({ cevir: 'Çevir', orijinal: 'Orijinal', cevriliyor: 'Çevriliyor…', dil: 'Dil', hata: 'Çeviri şu an yapılamadı', kota: 'Ücretsiz çeviri kotası doldu' }, s.metinler || {}),
       bildir: s.bildir || null,
       // izinli(yazi) → true ise çevrilir. Örn. yalnız uygulamanın kendi kodunda geçen yazılar (kayıtlardaki ad, firma vb. gönderilmez).
-      izinli: typeof s.izinli === 'function' ? s.izinli : null
+      izinli: typeof s.izinli === 'function' ? s.izinli : null,
+      // sozluk: { en: { 'Vize': 'Visa', '# yaş': '# years old' } } → servise sorulmadan, önce kullanılır; # yerine sayı gelir.
+      sozluk: s.sozluk || null,
+      // true: bütünü çevrilemeyen "A · B: C, D" gibi yazılar ayraçlarından bölünüp parça parça çevrilir.
+      parcala: s.parcala === true
     };
     this._izinler = new Map();
     this.aktifMi = false;
@@ -172,6 +181,7 @@
   P.yokEt = function () {
     this.kapat();
     var p = document.getElementById('ut-panel'); if (p) p.remove();
+    if (this._disTik) document.removeEventListener('pointerdown', this._disTik);
     var st = document.getElementById('ut-styles'); if (st) st.remove();
   };
 
@@ -208,19 +218,50 @@
     return c;
   };
 
+  P._sozlukte = function (s) {
+    var d = this.ayarlar.sozluk && this.ayarlar.sozluk[this.seciliDil.iso];
+    if (!d) return null;
+    if (Object.prototype.hasOwnProperty.call(d, s)) return d[s];
+    var sayi = s.match(/\d+/g), k = sayi && s.replace(/\d+/g, '#');
+    if (!k || !Object.prototype.hasOwnProperty.call(d, k)) return null;
+    return d[k].replace(/#/g, function () { return sayi.shift(); });
+  };
+
+  // Yazının çevirisi: null → çevrilecek bir şey yok; { metin, eksik } → eksik boşsa metin hazırdır.
+  P._coz = function (v, parca) {
+    var s = v.trim(), self = this, c = this._sozlukte(s);
+    if (c != null) return { metin: c, eksik: [] };
+    if (this._uygun(s)) {
+      c = this._harita().get(s);
+      return c == null ? { metin: null, eksik: [s] } : { metin: varlikCoz(c) || s, eksik: [] };
+    }
+    if (parca || !this.ayarlar.parcala || s.length > 500) return null;
+    var P = s.split(/(\s*·\s*|:\s+|,\s+|\s+[—→]\s+|^[+←]\s+)/), eksik = [], var_ = false;
+    if (P.length < 2) return null;
+    P = P.map(function (p, i) {
+      if (i % 2 || !p) return p;
+      var r = self._coz(p, true);
+      if (!r) return p;
+      var_ = true; eksik = eksik.concat(r.eksik);
+      return r.metin;
+    });
+    return var_ ? { metin: eksik.length ? null : P.join(''), eksik: eksik } : null;
+  };
+
   // Kökün altındaki metin düğümlerini ve özellikleri bulur; önbellekte olanı hemen koyar, olmayanı kuyruğa alır.
   P._gecis = function (kok) {
     if (!this.aktifMi || !kok || this.seciliDil.kod === this.kaynak.kod) return Promise.resolve();
-    var self = this, harita = this._harita(), haric = this.ayarlar.haric;
+    var self = this, haric = this.ayarlar.haric;
     var w = document.createTreeWalker(kok, NodeFilter.SHOW_TEXT, null), n;
     while ((n = w.nextNode())) {
       var v = n.nodeValue;
       if (self.konan.get(n) === v) continue;
       var ust = n.parentElement;
-      if (!ust || ust.closest(haric) || !self._uygun(v)) continue;
+      if (!ust || ust.closest(haric)) continue;
+      var r = self._coz(v);
+      if (!r) continue;
       self.orj.set(n, v);
-      var a = v.trim(), c = harita.get(a);
-      if (c == null) self.bekleyen.add(a); else if (c) self._koy(n, v, c);
+      if (r.metin == null) r.eksik.forEach(function (a) { self.bekleyen.add(a); }); else self._koy(n, v, r.metin);
     }
     var el = kok.nodeType === 1 ? [kok] : [];
     el = el.concat(Array.prototype.slice.call(kok.querySelectorAll ? kok.querySelectorAll('[placeholder],[title],[aria-label]') : []));
@@ -231,10 +272,11 @@
         if (v == null) return;
         var kayit = self.orjAttr.get(e) || {};
         if (kayit['_' + at] === v) return;           // zaten bizim çevirimiz
-        if (!self._uygun(v)) return;
+        var r = self._coz(v);
+        if (!r) return;
         kayit[at] = v; self.orjAttr.set(e, kayit);
-        var c = harita.get(v.trim());
-        if (c == null) self.bekleyen.add(v.trim()); else if (c) { kayit['_' + at] = c; e.setAttribute(at, c); }
+        var c = r.metin;
+        if (c == null) r.eksik.forEach(function (a) { self.bekleyen.add(a); }); else { kayit['_' + at] = c; e.setAttribute(at, c); }
       });
     });
     return this._kuyruk();
@@ -288,20 +330,20 @@
   // Gelen çevirileri bekleyen düğümlere uygular.
   P._uygula = function () {
     if (!this.aktifMi) return;
-    var self = this, harita = this._harita();
+    var self = this;
     this.orj.forEach(function (v, n) {
       if (!n.isConnected) { self.orj.delete(n); return; }
       if (self.konan.get(n) === n.nodeValue) return;
       if (n.nodeValue !== v) return;
-      var c = harita.get(v.trim());
-      if (c) self._koy(n, v, c);
+      var r = self._coz(v);
+      if (r && r.metin != null) self._koy(n, v, r.metin);
     });
     this.orjAttr.forEach(function (k, e) {
       if (!e.isConnected) { self.orjAttr.delete(e); return; }
       ATTR.forEach(function (at) {
         if (k[at] == null || e.getAttribute(at) !== k[at]) return;
-        var c = harita.get(k[at].trim());
-        if (c) { k['_' + at] = c; e.setAttribute(at, c); }
+        var r = self._coz(k[at]), c = r && r.metin;
+        if (c != null) { k['_' + at] = c; e.setAttribute(at, c); }
       });
     });
   };
@@ -455,6 +497,9 @@
       'background:#fff;color:#15132e;border:1px solid rgb(21 19 46/.14);padding:6px;border-radius:999px;box-shadow:0 8px 24px rgb(21 19 46/.18);' +
       'font:600 13px/1.2 system-ui,-apple-system,"Segoe UI",sans-serif}' +
       '#ut-panel .ut-kure{display:grid;place-items:center;width:30px;height:30px;color:' + a.renk + '}' +
+      '#ut-panel button.ut-kure{border:0;padding:0;border-radius:50%;background:none;cursor:pointer}' +
+      '#ut-panel.ut-kapali select,#ut-panel.ut-kapali #ut-btn{display:none}' +
+      '#ut-panel.ut-kapali.ut-acik button.ut-kure{background:#0f7b4f;color:#fff}' +
       '#ut-panel select{border:1px solid rgb(21 19 46/.18);background:#fff;color:inherit;font:inherit;' +
       'height:32px;padding:0 6px;border-radius:999px;cursor:pointer;max-width:150px}' +
       '#ut-btn{height:32px;padding:0 14px;border:0;border-radius:999px;background:' + a.renk + ';color:#fff;font:inherit;cursor:pointer;white-space:nowrap}' +
@@ -475,9 +520,22 @@
     p.setAttribute('translate', 'no');
     p.setAttribute('role', 'group');
     p.setAttribute('aria-label', this.ayarlar.metinler.dil);
-    var kure = document.createElement('span');
+    var kucuk = this.ayarlar.kucuk, kure = document.createElement(kucuk ? 'button' : 'span');
     kure.className = 'ut-kure';
-    kure.setAttribute('aria-hidden', 'true');
+    if (kucuk) {
+      var ac = function (acik) {
+        p.classList.toggle('ut-kapali', !acik);
+        kure.setAttribute('aria-expanded', acik ? 'true' : 'false');
+      };
+      kure.type = 'button';
+      kure.title = this.ayarlar.metinler.dil;
+      kure.setAttribute('aria-label', this.ayarlar.metinler.dil);
+      ac(false);
+      kure.addEventListener('click', function () { ac(p.classList.contains('ut-kapali')); });
+      this._disTik = function (e) { if (!p.contains(e.target)) ac(false); };
+      document.addEventListener('pointerdown', this._disTik);
+      p.addEventListener('keydown', function (e) { if (e.key === 'Escape') { ac(false); kure.focus(); } });
+    } else kure.setAttribute('aria-hidden', 'true');
     kure.innerHTML = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/></svg>';
     var sec = document.createElement('select');
     sec.id = 'ut-dil';

@@ -1,0 +1,8 @@
+# Her değişiklik saniyeler içinde Cloud Storage'a kopyalanır; kapsayıcı yeniden açılınca oradan geri yüklenir.
+dbs:
+  - path: ${JB_KAYIT}
+    replicas:
+      - type: gcs
+        bucket: ${JB_KOVA}
+        path: litestream/veri.db
+        retention: 720h

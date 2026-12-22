@@ -1,0 +1,549 @@
+From 09884ec9b736a208700312dcfa32fa9f97b93fb1 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 22 Dec 2026 15:51:32 +0000
+Subject: [PATCH] =?UTF-8?q?KVKK=20korumal=C4=B1=20=C3=A7eviri=20(Gemini):?=
+ =?UTF-8?q?=20/api/ceviri=20ve=20edit=C3=B6rde=20=C3=A7eviri=20penceresi?=
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Kişisel veriler (TC kimlik no, IBAN, kart no, telefon, e-posta) sunucuda
+[[KVKK_n]] etiketleriyle maskelenip Gemini'ye öyle gönderilir; etiket
+kaybolursa çeviri verilmez. GEMINI_API_KEY yoksa özellik kapalıdır.
+deploy.ps1 -Ceviri ile biglo-gemini-key gizlisi bağlanır.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_012bESxqz9euVimXcAV9Qh6Y
+---
+ biglo_app.py         |   5 +-
+ ceviri/__init__.py   | 137 +++++++++++++++++++++++++++++++++++++++++++
+ cloud/deploy.ps1     |   9 ++-
+ static/biglo.html    | 122 ++++++++++++++++++++++++++++++++++++--
+ tests/test_ceviri.py | 122 ++++++++++++++++++++++++++++++++++++++
+ 5 files changed, 386 insertions(+), 9 deletions(-)
+ create mode 100644 ceviri/__init__.py
+ create mode 100644 tests/test_ceviri.py
+
+diff --git a/biglo_app.py b/biglo_app.py
+index bf07408..0806807 100644
+--- a/biglo_app.py
++++ b/biglo_app.py
+@@ -1,6 +1,7 @@
+ """biglo Mobil UDF — ayrı, hafif sunucu (Cloud Run "biglo" servisi).
+ 
+-ContractCode'dan (app.py) tamamen ayrıdır: yapay zekâ, mevzuat araması, LanceDB ve ContractCode ekranları yoktur.
++ContractCode'dan (app.py) tamamen ayrıdır: mevzuat araması, LanceDB ve ContractCode ekranları yoktur. Tek yapay zekâ
++özelliği isteğe bağlı KVKK korumalı çeviridir (ceviri/; GEMINI_API_KEY tanımlı değilse kapalı).
+ Yalnızca biglo editörü (/biglo), hesap (giriş / kayıt), yasal metinlerin kabul ve onayı, UYAP mobil imza ve
+ Google Play aboneliği (biglo/) sunulur. Editör ücretsiz; yasal mobil imza "biglo Sınırsız" aboneliğiyle (49 TL/ay).
+ 
+@@ -25,6 +26,7 @@ from mobil_imza import MobileOperator, MobileSignatureException, MobileUdfSigner
+ from yasal import kabul_gerekli, yasal_api  # noqa: E402
+ from hesap import hesap_api  # noqa: E402
+ from biglo import abonelik_gerekli, biglo_api  # noqa: E402
++from ceviri import ceviri_api  # noqa: E402
+ 
+ logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)-7s | %(name)s | %(message)s",
+                     datefmt="%H:%M:%S")
+@@ -45,6 +47,7 @@ app.register_blueprint(udf_export.udf_api)  # /api/udf/file/<ad>: imzalı UDF'ni
+ app.register_blueprint(yasal_api)
+ app.register_blueprint(hesap_api)
+ app.register_blueprint(biglo_api)
++app.register_blueprint(ceviri_api)
+ 
+ 
+ @app.before_request
+diff --git a/ceviri/__init__.py b/ceviri/__init__.py
+new file mode 100644
+index 0000000..b456d4f
+--- /dev/null
++++ b/ceviri/__init__.py
+@@ -0,0 +1,137 @@
++"""biglo Mobil UDF — KVKK korumalı çeviri (Google Gemini).
++
++Belge metni Gemini'ye gitmeden önce sunucuda kişisel veriler [[KVKK_n]] etiketleriyle değiştirilir; çeviri dönünce
++gerçek değerler geri konur. Gemini bir etiketi kaybeder ya da çoğaltırsa çeviri verilmez (502). Metin ve çeviri
++hiçbir yere yazılmaz ve günlüğe düşmez. Ad-soyad gibi serbest metin kişisel verileri kalıpla yakalanamaz;
++bunlar Gemini'ye gider.
++
++Ortam:
++  GEMINI_API_KEY        Google AI Studio anahtarı; tanımlı değilse çeviri kapalıdır (/api/ceviri 404 döner)
++  BIGLO_CEVIRI_MODEL    Gemini modeli (varsayılan gemini-3.1-flash-lite-preview)"""
++import logging
++import os
++import re
++
++import requests
++from flask import Blueprint, jsonify, request
++
++from yasal import kabul_gerekli
++
++log = logging.getLogger("biglo")
++ceviri_api = Blueprint("ceviri_api", __name__)
++
++API = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
++EN_UZUN = 20000  # karakter
++ZAMAN_ASIMI_SN = 60
++
++ANA_DILLER = {"TR": "Türkçe", "EN": "English", "DE": "Deutsch", "FR": "Français"}
++DIGER_DILLER = {
++    "AR": "العربية (Arapça)", "AZ": "Azərbaycanca", "BG": "Български (Bulgarca)", "ES": "Español (İspanyolca)",
++    "FA": "فارسی (Farsça)", "IT": "Italiano (İtalyanca)", "KA": "ქართული (Gürcüce)", "NL": "Nederlands (Felemenkçe)",
++    "PL": "Polski (Lehçe)", "PT": "Português (Portekizce)", "RO": "Română (Rumence)", "RU": "Русский (Rusça)",
++    "UK": "Українська (Ukraynaca)", "ZH": "中文 (Çince)",
++}
++DILLER = {**ANA_DILLER, **DIGER_DILLER}
++
++# Sıra önemli: daha özgül kalıplar önce maskelenir (IBAN ve kart numarası TC kimlik no gibi görünen parçalar içerir)
++HASSAS_KALIPLAR = (
++    ("E-posta", re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
++    ("IBAN", re.compile(r"\bTR\d{2}(?:\s?\d{4}){5}\s?\d{2}\b", re.IGNORECASE)),
++    ("Kart No", re.compile(r"\b(?:\d{4}[\s-]?){3}\d{4}\b")),
++    ("Telefon", re.compile(r"(?:\+90[\s-]?|\b0)5\d{2}[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}\b")),
++    ("TC Kimlik No", re.compile(r"\b[1-9]\d{10}\b")),
++)
++ETIKET = re.compile(r"\[\[KVKK_\d+\]\]")
++
++
++class CeviriHatasi(Exception):
++    def __init__(self, mesaj: str, kod: int = 502):
++        super().__init__(mesaj)
++        self.kod = kod
++
++
++def anahtar() -> str:
++    return os.environ.get("GEMINI_API_KEY", "").strip()
++
++
++def model() -> str:
++    return os.environ.get("BIGLO_CEVIRI_MODEL", "gemini-3.1-flash-lite-preview")
++
++
++def acik() -> bool:
++    return bool(anahtar())
++
++
++def maskele(metin: str) -> tuple[str, dict[str, str], dict[str, int]]:
++    """Kişisel verileri etiketlerle değiştirir: (maskeli metin, etiket → değer, tür → adet)."""
++    eslesme: dict[str, str] = {}
++    sayac: dict[str, int] = {}
++    for tur, kalip in HASSAS_KALIPLAR:
++        def degistir(m, tur=tur):
++            etiket = f"[[KVKK_{len(eslesme) + 1}]]"
++            eslesme[etiket] = m.group(0)
++            sayac[tur] = sayac.get(tur, 0) + 1
++            return etiket
++        metin = kalip.sub(degistir, metin)
++    return metin, eslesme, sayac
++
++
++def maske_kaldir(metin: str, eslesme: dict[str, str]) -> str:
++    bulunan = ETIKET.findall(metin)
++    if sorted(bulunan) != sorted(eslesme):
++        raise CeviriHatasi("Çeviride korunan bir alan kayboldu ya da değişti; çeviri verilmedi. Tekrar deneyin.")
++    return ETIKET.sub(lambda m: eslesme[m.group(0)], metin)
++
++
++def gemini_cevir(metin: str, hedef: str) -> str:
++    talimat = (f"Translate the user's text into {hedef}. Return only the translation, with no explanations or quotes. "
++               "Keep line breaks and formatting. Placeholders like [[KVKK_1]] are protected personal data: "
++               "copy each one exactly, unchanged, once.")
++    try:
++        r = requests.post(API.format(model=model()), headers={"x-goog-api-key": anahtar()}, timeout=ZAMAN_ASIMI_SN,
++                          json={"systemInstruction": {"parts": [{"text": talimat}]},
++                                "contents": [{"role": "user", "parts": [{"text": metin}]}],
++                                "generationConfig": {"temperature": 0.2}})
++    except requests.RequestException as e:
++        log.warning("Gemini'ye ulaşılamadı: %s", type(e).__name__)
++        raise CeviriHatasi("Çeviri servisine ulaşılamadı. Biraz sonra tekrar deneyin.") from e
++    if r.status_code != 200:
++        log.warning("Gemini çeviri hatası: HTTP %s", r.status_code)
++        raise CeviriHatasi(f"Çeviri servisi hata döndürdü ({r.status_code}).")
++    try:
++        parcalar = r.json()["candidates"][0]["content"]["parts"]
++        cikti = "".join(p.get("text", "") for p in parcalar).strip()
++    except (ValueError, KeyError, IndexError, TypeError) as e:
++        raise CeviriHatasi("Çeviri servisi boş ya da okunamayan yanıt döndürdü.") from e
++    if not cikti:
++        raise CeviriHatasi("Çeviri servisi boş yanıt döndürdü.")
++    return cikti
++
++
++@ceviri_api.route("/api/ceviri")
++def durum():
++    # Sıra korunsun diye liste (jsonify sözlük anahtarlarını alfabetik sıralar)
++    return jsonify({"acik": acik(), "ana_diller": list(ANA_DILLER.items()), "diger_diller": list(DIGER_DILLER.items()),
++                    "en_uzun": EN_UZUN})
++
++
++@ceviri_api.route("/api/ceviri", methods=["POST"])
++@kabul_gerekli
++def cevir():
++    if not acik():
++        return jsonify({"error": "Çeviri bu sunucuda kapalı."}), 404
++    data = request.get_json(silent=True) or {}
++    metin = str(data.get("metin") or "")
++    dil = str(data.get("dil") or "").upper()
++    if dil not in DILLER:
++        return jsonify({"error": "Geçerli bir hedef dil seçin."}), 400
++    if not metin.strip():
++        return jsonify({"error": "Çevrilecek metin boş."}), 400
++    if len(metin) > EN_UZUN:
++        return jsonify({"error": f"Metin en çok {EN_UZUN} karakter olabilir; daha kısa bir bölüm seçin."}), 400
++    maskeli, eslesme, sayac = maskele(metin)
++    try:
++        ceviri = maske_kaldir(gemini_cevir(maskeli, f"{DILLER[dil]} ({dil})"), eslesme)
++    except CeviriHatasi as e:
++        return jsonify({"error": str(e)}), e.kod
++    return jsonify({"ceviri": ceviri, "dil": dil, "korunan": sayac})
+diff --git a/cloud/deploy.ps1 b/cloud/deploy.ps1
+index e4060dd..daaa359 100644
+--- a/cloud/deploy.ps1
++++ b/cloud/deploy.ps1
+@@ -6,10 +6,11 @@
+ #   biglo-secret-key gizlisi (oturum anahtari), Artifact Registry deposu "biglo".
+ # -Sha256: Play Console > Uygulama imzalama'daki SHA-256 parmak izi (assetlinks.json; birden cok ise virgulle)
+ # -Onizleme: yeni surum trafik almadan "onizleme" etiketiyle kurulur
++# -Ceviri: KVKK korumali ceviriyi acar; Secret Manager'da "biglo-gemini-key" (Gemini API anahtari) bulunmali
+ # Bu betik yalnizca ASCII icerir (Windows PowerShell 5.1 UTF-8'i BOM'suz okuyamaz).
+ param([string]$Project = "mobiludf", [string]$Region = "europe-west3", [string]$Service = "biglo",
+       [string]$Paket = "tr.bigsafer.biglo", [string]$PlayUrun = "biglo_sinirsiz", [string]$Sha256 = "",
+-      [string]$SuperAdmin = "", [switch]$Onizleme)
++      [string]$SuperAdmin = "", [switch]$Onizleme, [switch]$Ceviri)
+ 
+ # gcloud uyarilarini stderr e yazar: hata yalnizca cikis koduna gore (Invoke-Gcloud)
+ $ErrorActionPreference = "Continue"
+@@ -70,7 +71,7 @@ try {
+     New-Item -ItemType Directory -Force -Path $app, "$app\static\brand", "$app\lawrag", "$ctx\ccode-udf" | Out-Null
+     Copy-Item "$PSScriptRoot\Dockerfile", "$PSScriptRoot\requirements-biglo.txt" $ctx
+     Copy-Item "$root\biglo_app.py" $app
+-    foreach ($d in "biglo", "hesap", "yasal", "veri", "abonelik", "mobil_imza") { Copy-Item "$root\$d" $app -Recurse }
++    foreach ($d in "biglo", "hesap", "yasal", "veri", "abonelik", "mobil_imza", "ceviri") { Copy-Item "$root\$d" $app -Recurse }
+     Get-ChildItem $app -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
+     if (Test-Path "$app\mobil_imza\dart") { Remove-Item "$app\mobil_imza\dart" -Recurse -Force }
+     Copy-Item "$root\lawrag\udf_export.py", "$root\lawrag\export_helpers.py" "$app\lawrag"
+@@ -97,6 +98,8 @@ if ($svcJson -and -not $SuperAdmin) {
+ }
+ $ortam = "^##^CONTRACTCODE_OUT_DIR=/mnt/data/udf##UDF_PER_USER=1##VERI_DEPOSU=firestore##GOOGLE_CLOUD_PROJECT=$Project" +
+          "##BIGLO_PAKET=$Paket##BIGLO_PLAY_URUN=$PlayUrun##BIGLO_SHA256=$Sha256##SUPERADMIN=$SuperAdmin"
++$sirlar = "SECRET_KEY=biglo-secret-key:latest"
++if ($Ceviri) { $sirlar += ",GEMINI_API_KEY=biglo-gemini-key:latest" }
+ $ek = @()
+ if ($Onizleme) {
+     if (-not $svcJson) { throw "Onizleme icin servis once canli kurulmus olmali: $Service" }
+@@ -104,7 +107,7 @@ if ($Onizleme) {
+ }
+ Invoke-Gcloud run deploy $Service --quiet --image $IMAGE --project $Project --region $Region `
+     --service-account $SA --allow-unauthenticated --execution-environment gen2 `
+-    --set-secrets "SECRET_KEY=biglo-secret-key:latest" --set-env-vars $ortam `
++    --set-secrets $sirlar --set-env-vars $ortam `
+     --add-volume "name=data,type=cloud-storage,bucket=$BUCKET" --add-volume-mount "volume=data,mount-path=/mnt/data" `
+     --memory 512Mi --cpu 1 --timeout 360 --concurrency 16 --min-instances 0 --max-instances 3 --session-affinity @ek
+ 
+diff --git a/static/biglo.html b/static/biglo.html
+index f02e3f0..5b2bbed 100644
+--- a/static/biglo.html
++++ b/static/biglo.html
+@@ -145,6 +145,16 @@ ol.footnotes{border-top:1px solid #999;margin-top:24px;padding-top:6px;font-size
+ .fin{display:block;width:100%;padding:10px;border:1px solid #c5c9ce;border-radius:8px;font-size:15px;margin:4px 0 10px;font-family:inherit;background:#fff}
+ .lcode{font-size:32px;font-weight:800;letter-spacing:6px;text-align:center;color:var(--bar);min-height:46px;margin-top:6px}
+ .lstatus{font-size:13px;color:#555;min-height:36px}
++#cmodal .csecili{font-size:12px;letter-spacing:.04em;text-transform:uppercase;color:#666;margin:0 0 6px}
++#cmodal .csecili b{text-transform:none;letter-spacing:0;color:var(--ink)}
++#cmodal .cdiller{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
++#cmodal .cdil{border:0;border-radius:8px;padding:10px 0;font:700 14px inherit;font-family:inherit;background:#e8ece9;color:var(--ink);cursor:pointer}
++#cmodal .cdil[aria-pressed="true"]{background:var(--bar);color:#fff}
++#cmodal select.fin.secili{border-color:var(--bar);box-shadow:0 0 0 1px var(--bar)}
++#cmodal .cuyari{background:#fff8e1;border:1px solid #f0d58a;color:#7a5a00;border-radius:8px;padding:8px 10px;font-size:13px;margin:0 0 10px}
++#cmodal textarea.fin{min-height:90px;resize:vertical}
++#cmodal #cdurum:empty{display:none}
++#cmodal .ckorunan{font-size:12px;color:#7a5a00;margin:-4px 0 0}
+ .lstatus a{color:var(--bar);font-weight:700}
+ 
+ /* TOAST */
+@@ -333,6 +343,26 @@ ol.footnotes{border-top:1px solid #999;margin-top:24px;padding-top:6px;font-size
+   </div>
+ </div>
+ 
++<div id="cmodal" class="ovl" role="dialog" aria-modal="true" aria-labelledby="cbaslik">
++  <div class="card">
++    <h3 id="cbaslik">KVKK korumalı çeviri</h3>
++    <p class="csecili">Seçilen dil: <b id="csecili">EN · English</b></p>
++    <div class="cdiller" id="cdiller"></div>
++    <label>Diğer diller<select id="cdiger" class="fin"><option value="">Dil seçin…</option></select></label>
++    <p class="cuyari">🔒 TC kimlik no, IBAN, kart numarası, telefon ve e-posta çeviri servisine gönderilmez. Ad-soyad gibi bilgiler gönderilir.</p>
++    <label><span id="ckaynakad">Çevrilecek metin</span><textarea id="ckaynak" class="fin" rows="4"></textarea></label>
++    <p id="cdurum" class="lstatus" aria-live="polite"></p>
++    <label id="csonucet" hidden>Çeviri<textarea id="csonuc" class="fin" rows="4" readonly></textarea></label>
++    <p id="ckorunan" class="ckorunan" hidden></p>
++    <div class="row">
++      <button class="pbtn alt" id="cKapat" type="button">Kapat</button>
++      <button class="pbtn alt" id="cKopyala" type="button" hidden>Kopyala</button>
++      <button class="pbtn alt" id="cEkle" type="button" hidden>Belgeye ekle</button>
++      <button class="pbtn" id="cCevir" type="button">Çevir</button>
++    </div>
++  </div>
++</div>
++
+ <div id="toast"></div>
+ <div id="rec">● Dinleniyor (dur için dokunun)</div>
+ 
+@@ -874,6 +904,82 @@ ol.footnotes{border-top:1px solid #999;margin-top:24px;padding-top:6px;font-size
+   }
+   function lowerCase(){ const s = getSelection().toString(); if (!s) return toast('Önce metin seçin'); insertHTML(esc(s.toLocaleLowerCase('tr-TR'))); }
+ 
++  /* ---------- KVKK korumalı çeviri (/api/ceviri; sunucuda GEMINI_API_KEY yoksa kapalı) ----------
++     Kişisel veriler sunucuda maskelenir; metin ve çeviri hiçbir yere kaydedilmez. */
++  const cmodal = $('#cmodal'), cdurum = $('#cdurum');
++  let cBilgi = null, cAna = {}, cDiger = {}, cDil = 'EN', cSecimVar = false;
++  try { cDil = localStorage.getItem('biglo-ceviri-dil') || 'EN'; } catch (e) {}
++  function cDilAdi(k){ return cAna[k] || cDiger[k] || k; }
++  function cDilSec(k){
++    cDil = k; try { localStorage.setItem('biglo-ceviri-dil', k); } catch (e) {}
++    $('#csecili').textContent = k + ' · ' + cDilAdi(k);
++    $('#cdiller').querySelectorAll('.cdil').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.dil === k)));
++    const diger = !!cDiger[k], sel = $('#cdiger');
++    sel.value = diger ? k : ''; sel.classList.toggle('secili', diger);
++    $('#cCevir').textContent = k + ' diline çevir';
++  }
++  function cDilleriKur(){
++    const kutu = $('#cdiller'); kutu.innerHTML = '';
++    cBilgi.ana_diller.forEach(([k, ad]) => {
++      const b = document.createElement('button'); b.type = 'button'; b.className = 'cdil'; b.dataset.dil = k; b.title = ad;
++      b.textContent = k; b.onclick = () => cDilSec(k); kutu.appendChild(b);
++    });
++    const sel = $('#cdiger'); sel.length = 1;
++    cBilgi.diger_diller.forEach(([k, ad]) => sel.add(new Option(k + ' · ' + ad, k)));
++    if (!cAna[cDil] && !cDiger[cDil]) cDil = 'EN';
++    cDilSec(cDil);
++  }
++  function cSonucGizle(){ $('#csonucet').hidden = $('#ckorunan').hidden = $('#cKopyala').hidden = $('#cEkle').hidden = true; }
++  async function openCeviri(){
++    try { cBilgi = cBilgi || await getJSON('/api/ceviri'); } catch (e) { return toast('Çeviri servisine ulaşılamadı'); }
++    if (!cBilgi.acik) return toast('Çeviri bu sunucuda kapalı');
++    cAna = Object.fromEntries(cBilgi.ana_diller); cDiger = Object.fromEntries(cBilgi.diger_diller);
++    cDilleriKur(); saveRange();
++    const secim = getSelection().toString().trim();
++    cSecimVar = !!secim && page.contains(getSelection().anchorNode);
++    $('#ckaynak').value = cSecimVar ? secim : page.innerText.trim();
++    $('#ckaynakad').textContent = cSecimVar ? 'Çevrilecek metin (seçim)' : 'Çevrilecek metin (belgenin tamamı)';
++    $('#cEkle').textContent = cSecimVar ? 'Seçimin yerine koy' : 'Belgenin sonuna ekle';
++    cdurum.textContent = ''; cSonucGizle(); $('#cCevir').disabled = false;
++    cmodal.classList.add('open'); $('#ckaynak').focus();
++  }
++  async function cCevir(){
++    const metin = $('#ckaynak').value;
++    if (!metin.trim()) { cdurum.textContent = 'Çevrilecek metin yok'; return; }
++    if (metin.length > cBilgi.en_uzun) { cdurum.textContent = 'Metin en çok ' + cBilgi.en_uzun + ' karakter olabilir; daha kısa bir bölüm seçin.'; return; }
++    cSonucGizle(); cdurum.textContent = 'Çevriliyor…'; $('#cCevir').disabled = true;
++    try {
++      const j = await postJSON('/api/ceviri', { metin, dil: cDil });
++      $('#csonuc').value = j.ceviri; $('#csonucet').hidden = $('#cKopyala').hidden = $('#cEkle').hidden = false;
++      const k = Object.entries(j.korunan || {});
++      $('#ckorunan').textContent = k.length ? 'Gönderilmeyen alanlar: ' + k.map(([t, n]) => t + ' ×' + n).join(', ') : '';
++      $('#ckorunan').hidden = !k.length; cdurum.textContent = '';
++    } catch (e) {
++      cdurum.textContent = e.message;
++      if (e.login || e.terms) {
++        const a = document.createElement('a'); a.href = '#'; a.textContent = e.login ? ' Giriş yap' : ' Sözleşmeleri onayla';
++        a.onclick = (ev) => { ev.preventDefault(); cmodal.classList.remove('open'); hedef = null; hesapSonra = () => { cmodal.classList.add('open'); cCevir(); }; hesapAc(); };
++        cdurum.appendChild(a);
++      }
++    } finally { $('#cCevir').disabled = false; }
++  }
++  function cEkle(){
++    const h = esc($('#csonuc').value).replace(/\n/g, '<br>');
++    cmodal.classList.remove('open');
++    if (cSecimVar) insertHTML(h);
++    else {
++      const p = document.createElement('p'); p.innerHTML = h; page.appendChild(p);
++      const r = document.createRange(); r.selectNodeContents(p); r.collapse(false); const s = getSelection(); s.removeAllRanges(); s.addRange(r); saveRange();
++      p.scrollIntoView({ block: 'center', behavior: 'smooth' });
++    }
++    toast('Çeviri belgeye eklendi');
++  }
++  $('#cdiger').onchange = (e) => { if (e.target.value) cDilSec(e.target.value); };
++  $('#cCevir').onclick = cCevir;
++  $('#cEkle').onclick = cEkle;
++  $('#cKopyala').onclick = async () => { try { await navigator.clipboard.writeText($('#csonuc').value); toast('Çeviri kopyalandı'); } catch (e) { $('#csonuc').select(); } };
++  $('#cKapat').onclick = () => cmodal.classList.remove('open');
++
+   /* ---------- Yasal mobil imza ----------
+      Varsayılan sağlayıcı bu sunucunun UYAP mobil imza uçlarıdır (/api/mimza/*): metinden .udf üretilir,
+      telefona onay gider, imzalı .udf indirilir. Giriş ve sözleşme onayı gerekir (sunucu 401/403 döner).
+@@ -972,6 +1078,7 @@ ol.footnotes{border-top:1px solid #999;margin-top:24px;padding-top:6px;font-size
+   const hmodal = $('#hmodal'), hdurum = $('#hdurum');
+   let hesapDurum = null, googleYuklendi = false;
+   let hedef = null;  // 'hesap' | 'sil': imza akışı yerine Hesabım / Hesabı sil ekranı
++  let hesapSonra = null;  // giriş ve onaylar tamamlanınca imza yerine çalışacak iş (ör. çeviri)
+   function bolumGoster(ad){
+     for (const b of ['hgiris', 'hyasal', 'habone', 'hhesap', 'hsil']) $('#' + b).hidden = b !== ad;
+     $('#hgonder').classList.remove('tehlike');
+@@ -986,7 +1093,7 @@ ol.footnotes{border-top:1px solid #999;margin-top:24px;padding-top:6px;font-size
+     hmodal.classList.add('open'); hdurum.textContent = 'Yükleniyor…';
+     try { await hesapAdim(); } catch (e) { hdurum.textContent = e.message; }
+   }
+-  function hesapKapat(){ hmodal.classList.remove('open'); hedef = null; }
++  function hesapKapat(){ hmodal.classList.remove('open'); hedef = null; hesapSonra = null; }
+   async function hesapAdim(){
+     hesapDurum = await getJSON('/api/hesap');
+     hdurum.textContent = '';
+@@ -994,10 +1101,14 @@ ol.footnotes{border-top:1px solid #999;margin-top:24px;padding-top:6px;font-size
+     if (hedef) return hedef === 'sil' ? silGoster() : hesabimGoster();
+     const y = await getJSON('/api/yasal');
+     if (!y.tamam) return yasalGoster(y);
+-    const ab = await aboneDurumu();
+-    if (ab && !ab.aktif) return aboneGoster(ab);
++    if (!hesapSonra) {  // çeviri abonelik istemez; yalnızca imza için sorulur
++      const ab = await aboneDurumu();
++      if (ab && !ab.aktif) return aboneGoster(ab);
++    }
+     // Giriş ve onaylar tamam: pencere kapanır, imza kodu alma kaldığı yerden sürer
+-    hesapKapat(); setStatus('Hazır. Doğrulama kodu alınıyor…'); legalStart();
++    const sonra = hesapSonra; hesapKapat();
++    if (sonra) return sonra();
++    setStatus('Hazır. Doğrulama kodu alınıyor…'); legalStart();
+   }
+   function girisGoster(){
+     $('#hbaslik').textContent = 'Giriş yapın'; bolumGoster('hgiris'); kayitAyarla(kayitModu);
+@@ -1194,7 +1305,8 @@ ol.footnotes{border-top:1px solid #999;margin-top:24px;padding-top:6px;font-size
+     'Gözden Geçir': [
+       { n:'Yazım', b:[ ['✔️','Yazım denetimi',toggleSpell,()=>page.spellcheck], ['🔍','Bul ve değiştir',openFind] ] },
+       { n:'Yorumlar', b:[ ['💬','Yeni yorum',addComment], ['⏭️','Sonraki yorum',nextComment], ['🗑️','Yorumu sil',deleteComment], ['🧹','Tümünü sil',deleteAllComments] ] },
+-      { n:'Metin', b:[ ['🔢','İstatistik',stats], ['AA','Büyük harf',letterCase], ['aa','Küçük harf',lowerCase], ['🔊','Sesli oku',speakText] ] }
++      { n:'Metin', b:[ ['🔢','İstatistik',stats], ['AA','Büyük harf',letterCase], ['aa','Küçük harf',lowerCase], ['🔊','Sesli oku',speakText] ] },
++      { n:'Çeviri', b:[ ['🌐','KVKK çeviri',openCeviri] ] }
+     ]
+   };
+ 
+diff --git a/tests/test_ceviri.py b/tests/test_ceviri.py
+new file mode 100644
+index 0000000..1cbca4b
+--- /dev/null
++++ b/tests/test_ceviri.py
+@@ -0,0 +1,122 @@
++"""KVKK korumalı çeviri (ceviri/): maskeleme, erişim denetimi ve Gemini yanıtının denetimi.
++Gemini'ye hiç gidilmez; requests.post taklit edilir ve gönderilen gövde incelenir.
++Çalıştır: python -m unittest tests.test_ceviri -v"""
++import os
++import sys
++import tempfile
++import unittest
++from unittest import mock
++
++KOK = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
++sys.path.insert(0, KOK)
++sys.path.insert(0, os.path.join(KOK, "lawrag"))
++
++METIN = ("Çalışan 12345678901 maaş bilgisi ali@ornek.com adresine gönderildi. "
++         "IBAN: TR33 0006 1005 1978 6457 8413 26, Tel: 0532 123 45 67, Kart: 4543 1234 5678 9012")
++HASSAS = ("12345678901", "ali@ornek.com", "TR33 0006 1005 1978 6457 8413 26", "0532 123 45 67", "4543 1234 5678 9012")
++
++
++def _gemini(metin_donustur):
++    """requests.post yerine: gönderilen metni metin_donustur'den geçirip Gemini yanıtı biçiminde döndürür."""
++    def post(url, headers=None, json=None, timeout=None):
++        gelen = json["contents"][0]["parts"][0]["text"]
++        yanit = mock.Mock(status_code=200)
++        yanit.json.return_value = {"candidates": [{"content": {"role": "model",
++                                                               "parts": [{"text": metin_donustur(gelen)}]}}]}
++        return yanit
++    return post
++
++
++class CeviriTest(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.ortam = mock.patch.dict(os.environ, {
++            "ABONELIK_DIR": self.tmp.name, "YASAL_DIR": os.path.join(self.tmp.name, "yasal"),
++            "CONTRACTCODE_OUT_DIR": os.path.join(self.tmp.name, "udf"), "UDF_PER_USER": "1",
++            "GIRIS": "", "BIGLO_ODEME": "", "VERI_DEPOSU": "", "GEMINI_API_KEY": "test-anahtari"})
++        self.ortam.start()
++        import biglo_app
++        import hesap
++        hesap._hatalar.clear()
++        self.app = biglo_app.app
++        self.app.testing = True
++
++    def tearDown(self):
++        self.ortam.stop()
++        self.tmp.cleanup()
++
++    def _kullanici(self, eposta="c@ornek.test"):
++        c = self.app.test_client()
++        r = c.post("/api/hesap/kayit", json={"eposta": eposta, "ad": "Deneme", "sifre": "gizli-sifre-1"})
++        self.assertEqual(r.status_code, 200, r.get_json())
++        for kimlik in ("abonelik", "kullanim", "aydinlatma"):
++            for islem in ("kabul", "onay"):
++                self.assertEqual(c.post(f"/api/yasal/{kimlik}", json={"islem": islem}).status_code, 200)
++        return c
++
++    def test_maskeleme_geri_donusu(self):
++        import ceviri
++        maskeli, eslesme, sayac = ceviri.maskele(METIN)
++        for deger in HASSAS:
++            self.assertNotIn(deger, maskeli)
++        self.assertEqual(sayac, {"E-posta": 1, "IBAN": 1, "Kart No": 1, "Telefon": 1, "TC Kimlik No": 1})
++        self.assertEqual(ceviri.maske_kaldir(maskeli, eslesme), METIN)
++
++    def test_ceviri_kisisel_veriyi_gondermez(self):
++        c = self._kullanici()
++        gonderilen = []
++
++        def cevir(gelen):
++            gonderilen.append(gelen)
++            return gelen.replace("Çalışan", "Employee").replace("maaş bilgisi", "salary info")
++
++        with mock.patch("ceviri.requests.post", side_effect=_gemini(cevir)) as post:
++            r = c.post("/api/ceviri", json={"metin": METIN, "dil": "en"})
++        self.assertEqual(r.status_code, 200, r.get_json())
++        for deger in HASSAS:
++            self.assertNotIn(deger, gonderilen[0])
++            self.assertIn(deger, r.get_json()["ceviri"])
++        self.assertTrue(r.get_json()["ceviri"].startswith("Employee 12345678901 salary info"))
++        self.assertEqual(r.get_json()["dil"], "EN")
++        self.assertEqual(post.call_args.kwargs["headers"], {"x-goog-api-key": "test-anahtari"})
++
++    def test_etiket_kaybolursa_ceviri_verilmez(self):
++        c = self._kullanici()
++        with mock.patch("ceviri.requests.post", side_effect=_gemini(lambda g: g.replace("[[KVKK_1]]", ""))):
++            r = c.post("/api/ceviri", json={"metin": METIN, "dil": "DE"})
++        self.assertEqual(r.status_code, 502)
++        self.assertNotIn("ceviri", r.get_json())
++
++    def test_gemini_hatasi(self):
++        c = self._kullanici()
++        with mock.patch("ceviri.requests.post", return_value=mock.Mock(status_code=429)):
++            r = c.post("/api/ceviri", json={"metin": "Merhaba", "dil": "FR"})
++        self.assertEqual(r.status_code, 502)
++
++    def test_giris_ve_onay_ister(self):
++        c = self.app.test_client()
++        with mock.patch("ceviri.requests.post") as post:
++            self.assertEqual(c.post("/api/ceviri", json={"metin": "Merhaba", "dil": "EN"}).status_code, 401)
++        post.assert_not_called()
++
++    def test_gecersiz_istek(self):
++        c = self._kullanici()
++        with mock.patch("ceviri.requests.post") as post:
++            self.assertEqual(c.post("/api/ceviri", json={"metin": "Merhaba", "dil": "XX"}).status_code, 400)
++            self.assertEqual(c.post("/api/ceviri", json={"metin": "  ", "dil": "EN"}).status_code, 400)
++            self.assertEqual(c.post("/api/ceviri", json={"metin": "a" * 20001, "dil": "EN"}).status_code, 400)
++        post.assert_not_called()
++
++    def test_anahtar_yoksa_kapali(self):
++        c = self._kullanici()
++        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": ""}), mock.patch("ceviri.requests.post") as post:
++            self.assertFalse(c.get("/api/ceviri").get_json()["acik"])
++            self.assertEqual(c.post("/api/ceviri", json={"metin": "Merhaba", "dil": "EN"}).status_code, 404)
++        post.assert_not_called()
++        bilgi = c.get("/api/ceviri").get_json()
++        self.assertTrue(bilgi["acik"])
++        self.assertEqual([k for k, _ in bilgi["ana_diller"]], ["TR", "EN", "DE", "FR"])
++
++
++if __name__ == "__main__":
++    unittest.main()
+-- 
+2.43.0
+
